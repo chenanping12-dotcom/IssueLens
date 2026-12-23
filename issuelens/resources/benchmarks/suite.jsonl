@@ -1,0 +1,13 @@
+{"case_id":"rule-proxy-114","category":"rule_id","query_id":"900104","expected_ids":["900003"],"forbidden_ids":[],"top_k":5,"description":"规则编号 R-114 与错误码 ERR_PROXY_114 精确命中，不被 R-1140 干扰"}
+{"case_id":"rule-render-404","category":"rule_id","query_id":"900105","expected_ids":["900004"],"forbidden_ids":[],"top_k":5,"description":"错误码 NS_RENDER_404 与版本号 123.0.4 整体保留"}
+{"case_id":"rule-sync-208","category":"rule_id","query_id":"900106","expected_ids":["900008"],"forbidden_ids":[],"top_k":5,"description":"错误码 ERR_SYNC_208 精确检索，不被同主题密码改写干扰"}
+{"case_id":"paraphrase-pinned-tabs","category":"paraphrase","query_id":"900101","expected_ids":["900002"],"forbidden_ids":[],"top_k":5,"description":"同义改写：gone/vanish、reopening/restart 命中固定标签页丢失"}
+{"case_id":"paraphrase-audio-tabs","category":"paraphrase","query_id":"900102","expected_ids":["900005"],"forbidden_ids":[],"top_k":5,"description":"同义改写：sound/audio、silent、switch/change 命中切标签后无声"}
+{"case_id":"paraphrase-login-session","category":"paraphrase","query_id":"900103","expected_ids":["900006"],"forbidden_ids":[],"top_k":5,"description":"同义改写：signed out/login、reopens/restart 命中更新后登录态丢失"}
+{"case_id":"multi-pinned-audio","category":"multi_evidence","query_id":"900107","expected_ids":["900002","900005"],"forbidden_ids":[],"top_k":5,"description":"一条查询同时含固定标签页丢失与音频中断两个证据目标"}
+{"case_id":"multi-profile-sync","category":"multi_evidence","query_id":"900108","expected_ids":["900001","900008"],"forbidden_ids":[],"top_k":5,"description":"两个独立错误码指向两个不同的历史目标"}
+{"case_id":"access-same-time-and-future","category":"access_boundary","query_id":"900109","expected_ids":["900002"],"forbidden_ids":["900109","900110","900111"],"top_k":5,"description":"自身、同刻和未来报告文本相同也不可见"}
+{"case_id":"access-offset-same-instant","category":"access_boundary","query_id":"900112","expected_ids":["900006"],"forbidden_ids":["900112","900113","900114"],"top_k":5,"description":"时区偏移后同一时刻以及更晚一秒附近的报告均不可见"}
+{"case_id":"access-empty-history","category":"access_boundary","query_id":"900118","expected_ids":[],"forbidden_ids":["900118","900001"],"top_k":5,"description":"快照最早时刻没有更早候选，结果必须为空","expect_empty":true}
+{"case_id":"pool-newest-visible-target","category":"pool_regression","query_id":"900115","expected_ids":["900016"],"forbidden_ids":[],"top_k":5,"description":"目标位于可见池最新端；故意只保留最旧三条的回退检索会漏掉它"}
+{"case_id":"pool-newest-visible-followup","category":"pool_regression","query_id":"900116","expected_ids":["900016"],"forbidden_ids":[],"top_k":5,"description":"同一目标的新增回退用例，缩小候选池后召回与排名同时下降"}

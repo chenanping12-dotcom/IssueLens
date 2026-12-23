@@ -1,0 +1,123 @@
+{
+  "schema": "issuelens-comparison-protocol/v1",
+  "baseline": {
+    "name": "time-aware-bm25-v1",
+    "retrieval_rules": {
+      "bm25_k1": 1.2,
+      "bm25_b": 0.75,
+      "default_top_k": 10,
+      "max_top_k": 50,
+      "synonym_weight": 0.5,
+      "stop_words": [
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "been",
+        "but",
+        "by",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "i",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "my",
+        "no",
+        "not",
+        "of",
+        "on",
+        "or",
+        "our",
+        "so",
+        "than",
+        "that",
+        "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "to",
+        "was",
+        "we",
+        "were",
+        "when",
+        "where",
+        "which",
+        "while",
+        "who",
+        "will",
+        "with",
+        "you",
+        "your"
+      ],
+      "synonym_groups": [
+        [
+          "vanish",
+          "disappear",
+          "lost",
+          "gone",
+          "missing"
+        ],
+        [
+          "crash",
+          "freeze",
+          "hang"
+        ],
+        [
+          "audio",
+          "sound",
+          "music"
+        ],
+        [
+          "switch",
+          "change"
+        ],
+        [
+          "restart",
+          "reopen",
+          "relaunch"
+        ],
+        [
+          "login",
+          "signin",
+          "logon"
+        ],
+        [
+          "sync",
+          "synchronize"
+        ]
+      ]
+    },
+    "source_sha256": {
+      "issuelens/retrieval.py": "424936125eccb8e22c8c6edce3607f6bdc03080e750e981c0c6d5cf330881829",
+      "issuelens/replay.py": "129ecc1564b4f8aa502e8d0d2fdae2f3835b833d3117fbf2043c75e9e38540fc",
+      "issuelens/pipeline.py": "c08bfea0355cf34201492f7d6dc2fe57c1a3f130ec3ead585c5f0aa725ebe112"
+    }
+  },
+  "corpus_sha256": "0b624542e3ca80735d40619bca12c7c4361ab5804a4b4c12470152f4e4d284aa",
+  "qrels_sha256": {
+    "train": "9f0eee036f2efa11516509e9600a83b31dfe51891c4d2338f82242fa2de6e390",
+    "validation": "a9336ca4e7fdc43c33d44c177f277876677b32864e54c9e73fd0339d6650f9ea",
+    "holdout": "02ef1e7ff17235c3d54d327e07dae8fd34ce0c9df622fe63e88abb5a4945c53d"
+  },
+  "primary_metric": "macro_recall_at_20",
+  "top_k": 20,
+  "bootstrap": {
+    "samples": 10000,
+    "seed": 20261222
+  },
+  "short_text_max_tokens": 20
+}

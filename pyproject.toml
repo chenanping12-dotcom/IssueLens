@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "issuelens"
+version = "1.0.0"
+description = "IssueLens: time-aware Firefox ticket retrieval, local triage API and reproducible benchmark"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+issuelens = "issuelens.__main__:main"
+
+[tool.setuptools]
+packages = ["issuelens", "issuelens.resources"]
+
+[tool.setuptools.package-data]
+issuelens = [
+    "resources/benchmarks/*.json",
+    "resources/benchmarks/*.jsonl",
+]

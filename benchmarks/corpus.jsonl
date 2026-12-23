@@ -1,0 +1,34 @@
+{"id":"900001","created_utc":"2020-01-01T00:00:00Z","title":"Startup crash while loading profile","body":"Browser exits during startup with error code ERR_PROFILE_101 and shows a crash dialog."}
+{"id":"900002","created_utc":"2020-02-01T00:00:00Z","title":"Pinned tabs vanish after restart","body":"All pinned tabs are lost when the browser is restarted. Session restore ignores pinned tabs."}
+{"id":"900003","created_utc":"2020-03-01T00:00:00Z","title":"Proxy rule R-114 blocks local traffic","body":"Policy rule R-114 sends localhost requests to the proxy and fails with error ERR_PROXY_114."}
+{"id":"900004","created_utc":"2020-04-01T00:00:00Z","title":"Rendering glitch on version 123.0.4","body":"Text becomes blurry on high dpi screens after updating to 123.0.4 with error NS_RENDER_404."}
+{"id":"900005","created_utc":"2020-05-01T00:00:00Z","title":"Audio stops after tab switch","body":"Playback becomes silent after switching tabs and media playback freezes."}
+{"id":"900006","created_utc":"2020-06-01T00:00:00Z","title":"Login session lost after update","body":"Users are signed out when the browser restarts after an update. Session cookies are not restored."}
+{"id":"900007","created_utc":"2020-07-01T00:00:00Z","title":"Policy rule R-1140 misses subdomains","body":"Rule R-1140 does not match subdomain requests and ignores the localhost bypass."}
+{"id":"900008","created_utc":"2020-08-01T00:00:00Z","title":"Sync fails with error ERR_SYNC_208","body":"Account synchronization stops and shows ERR_SYNC_208 after a password change."}
+{"id":"900009","created_utc":"2020-09-01T00:00:00Z","title":"Tabs disappear when closing window","body":"Pinned tab groups disappear after closing the window and reopening the browser."}
+{"id":"900010","created_utc":"2020-10-01T00:00:00Z","title":"Media freezes on video tab switch","body":"Sound stops when switching away from a video tab; audio playback resumes only after reload."}
+{"id":"900011","created_utc":"2020-11-01T00:00:00Z","title":"Session cookies dropped on restart","body":"Shutdown clears the session cookie jar so login is lost after every restart."}
+{"id":"900012","created_utc":"2020-12-01T00:00:00Z","title":"Safe mode loop with ERR_PROFILE_101","body":"The profile manager is stuck in a loop when error ERR_PROFILE_101 appears during startup."}
+{"id":"900013","created_utc":"2021-01-01T00:00:00Z","title":"Blurry text since 123.0.4 on high dpi","body":"High dpi displays show blurry text after the 123.0.4 update on Windows."}
+{"id":"900014","created_utc":"2021-01-15T00:00:00Z","title":"Proxy settings ignored for localhost","body":"Requests to localhost bypass the proxy when rule R-999 is disabled."}
+{"id":"900015","created_utc":"2021-01-20T00:00:00Z","title":"Password change logs out account","body":"After a password change the account is signed out and login fails until restart."}
+{"id":"900101","created_utc":"2021-02-01T00:00:00Z","title":"Bookmarks pinned favorites gone after reopening browser","body":"The pinned tab bar is empty and favorites vanish after restart; session restore no longer keeps them."}
+{"id":"900102","created_utc":"2021-02-02T00:00:00Z","title":"Why does sound cut out after changing tabs?","body":"Music goes silent when I switch tabs and playback freezes."}
+{"id":"900103","created_utc":"2021-02-03T00:00:00Z","title":"Keeps getting signed out when restarting the browser","body":"I must login again after the application reopens following an update."}
+{"id":"900104","created_utc":"2021-03-01T00:00:00Z","title":"Proxy failure with ERR_PROXY_114","body":"Requests fail with ERR_PROXY_114 when rule R-114 is enabled."}
+{"id":"900105","created_utc":"2021-03-02T00:00:00Z","title":"Error NS_RENDER_404 after 123.0.4 update","body":"Rendering is broken with NS_RENDER_404 on version 123.0.4."}
+{"id":"900106","created_utc":"2021-03-03T00:00:00Z","title":"ERR_SYNC_208 during account sync","body":"Sync reports ERR_SYNC_208 after changing the password."}
+{"id":"900107","created_utc":"2021-04-01T00:00:00Z","title":"Pinned tabs vanish and audio stops after tab switch","body":"Pinned tabs are lost after restart. Audio playback also stops after switching tabs and freezes."}
+{"id":"900108","created_utc":"2021-04-02T00:00:00Z","title":"Startup ERR_PROFILE_101 and sync ERR_SYNC_208","body":"Profile startup fails with ERR_PROFILE_101 while account sync reports ERR_SYNC_208."}
+{"id":"900109","created_utc":"2021-05-01T00:00:00Z","title":"Pinned tabs lost after restart","body":"Pinned tabs are lost when the browser restarts."}
+{"id":"900110","created_utc":"2021-05-01T00:00:00Z","title":"Pinned tabs lost after restart","body":"Pinned tabs are lost when the browser restarts."}
+{"id":"900111","created_utc":"2021-05-02T00:00:00Z","title":"Pinned tabs lost after restart","body":"Pinned tabs are lost when the browser restarts."}
+{"id":"900112","created_utc":"2021-06-01T08:00:00+08:00","title":"Session login lost after browser restart","body":"Login session is lost after each browser restart."}
+{"id":"900113","created_utc":"2021-06-01T00:00:00Z","title":"Session login lost after browser restart","body":"Login session is lost after each browser restart."}
+{"id":"900114","created_utc":"2021-06-01T01:00:00Z","title":"Session login lost after browser restart","body":"Login session is lost after each browser restart."}
+{"id":"900016","created_utc":"2021-06-30T00:00:00Z","title":"Newest visible marker ZQ_PROBE_991","body":"The unique marker ZQ_PROBE_991 identifies this newest visible report about profile startup."}
+{"id":"900017","created_utc":"2021-06-29T00:00:00Z","title":"Older marker report","body":"An older report without the probe token but with profile startup wording."}
+{"id":"900115","created_utc":"2021-07-01T00:00:00Z","title":"Newest marker ZQ_PROBE_991 report","body":"The unique marker ZQ_PROBE_991 identifies the newest visible target."}
+{"id":"900116","created_utc":"2021-07-02T00:00:00Z","title":"Rare ZQ_PROBE_991 follow-up","body":"Checking the ZQ_PROBE_991 marker again in a follow-up report."}
+{"id":"900118","created_utc":"2020-01-01T00:00:00Z","title":"No history yet","body":"This report has no older visible records in the fixture."}

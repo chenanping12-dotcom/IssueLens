@@ -1,0 +1,55 @@
+{
+  "schema": "issuelens-gate-policy/v1",
+  "require_categories": [
+    "rule_id",
+    "paraphrase",
+    "multi_evidence",
+    "access_boundary",
+    "pool_regression"
+  ],
+  "min_cases": {
+    "rule_id": 3,
+    "paraphrase": 3,
+    "multi_evidence": 2,
+    "access_boundary": 3,
+    "pool_regression": 2
+  },
+  "overall": {
+    "recall_at_5": 0.9,
+    "hit_at_5": 0.9,
+    "mrr_at_5": 0.75
+  },
+  "categories": {
+    "rule_id": {
+      "recall_at_5": 1.0,
+      "hit_at_5": 1.0,
+      "mrr_at_5": 0.8
+    },
+    "paraphrase": {
+      "recall_at_5": 1.0,
+      "hit_at_5": 1.0,
+      "mrr_at_5": 0.8
+    },
+    "multi_evidence": {
+      "recall_at_5": 1.0,
+      "hit_at_5": 1.0,
+      "mrr_at_5": 0.75
+    },
+    "access_boundary": {
+      "recall_at_5": 1.0,
+      "hit_at_5": 1.0,
+      "mrr_at_5": 0.8
+    },
+    "pool_regression": {
+      "recall_at_5": 1.0,
+      "hit_at_5": 1.0,
+      "mrr_at_5": 0.75
+    }
+  },
+  "invariants": {
+    "max_access_leaks": 0,
+    "max_forbidden_hits": 0,
+    "max_empty_result_violations": 0,
+    "require_suite_valid": true
+  }
+}

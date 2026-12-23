@@ -1,0 +1,118 @@
+{
+  "schema": "issuelens-stage2-evidence-fixture/v1",
+  "note": "Sanitized excerpt of the local, gitignored reports/experiments/phase_b_summary.json. Contains only aggregate metrics, candidate configuration and hashes; no ticket text or labels. Tests must use this fixture so a clean source checkout does not depend on generated reports.",
+  "source": "reports/experiments/phase_b_summary.json",
+  "holdout_accessed": false,
+  "low_confidence_policy": {
+    "source": "issuelens.api.LOW_CONFIDENCE_THRESHOLDS",
+    "qtf_char_tb_rrf_eq": {
+      "threshold": 0.02,
+      "formula": "2.0 / (rrf_k + 40) = 0.02",
+      "rrf_k": 60.0,
+      "single_leg_rank1_ceiling": 0.016393,
+      "dual_leg_rank1_ceiling": 0.032787
+    },
+    "bm25": {
+      "threshold": 1.0,
+      "formula": "1.0 (raw BM25 score)"
+    }
+  },
+  "validation_ablations": [
+    {
+      "name": "qtf_char_tb_rrf_eq",
+      "family": "fusion_rrf",
+      "params": {
+        "mode": "rrf",
+        "rrf_k": 60.0,
+        "depth": 100,
+        "bm25f": {
+          "k1": 1.2,
+          "title_weight": 2.0,
+          "body_weight": 1.0,
+          "b_title": 0.5,
+          "b_body": 0.75,
+          "use_synonyms": true,
+          "use_query_tf": true
+        },
+        "bm25f_weight": 1.0,
+        "char_weight": 1.0,
+        "char_field": "title_body",
+        "ngram_min": 4,
+        "ngram_max": 5,
+        "max_chars": 1500,
+        "max_df_ratio": 0.85
+      },
+      "overall": {
+        "queries": 205,
+        "baseline": 0.4268292682926829,
+        "candidate": 0.5707317073170731,
+        "delta": 0.14390243902439023,
+        "ci95": [0.0951219512195122, 0.1951219512195122]
+      },
+      "identity": {
+        "candidate_sha256": "ea72b7a4524a5949325ca8e48033a3b89216be963fc45fea9f7f3a632c953538"
+      },
+      "synthetic_suite": {
+        "passed_policy_thresholds": true,
+        "categories": {
+          "access_boundary": {
+            "recall_at_5": 1.0,
+            "hit_at_5": 1.0,
+            "mrr_at_5": 1.0,
+            "access_leaks": 0,
+            "forbidden_hits": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "qtf_char_tb_norm_50",
+      "family": "fusion_norm",
+      "params": {
+        "mode": "normalized_sum",
+        "depth": 100,
+        "bm25f": {
+          "k1": 1.2,
+          "title_weight": 2.0,
+          "body_weight": 1.0,
+          "b_title": 0.5,
+          "b_body": 0.75,
+          "use_synonyms": true,
+          "use_query_tf": true
+        },
+        "bm25f_weight": 0.5,
+        "char_weight": 0.5,
+        "char_field": "title_body",
+        "ngram_min": 4,
+        "ngram_max": 5,
+        "max_chars": 1500,
+        "max_df_ratio": 0.85
+      },
+      "overall": {
+        "queries": 205,
+        "baseline": 0.4268292682926829,
+        "candidate": 0.5707317073170731,
+        "delta": 0.14390243902439023,
+        "ci95": [0.0951219512195122, 0.1951219512195122]
+      },
+      "identity": {
+        "candidate_sha256": "e7f8037a6ca9d5eef901f11731664849059492c55761a022871650b12a57573e"
+      },
+      "synthetic_suite": {
+        "passed_policy_thresholds": true
+      }
+    }
+  ],
+  "train_sanity_check": [
+    {
+      "mode": "qtf_char_tb_norm_50",
+      "paired_vs_bm25": {
+        "queries": 1074,
+        "baseline": 0.547951582867784,
+        "candidate": 0.6685288640595903,
+        "delta": 0.12057728119180633,
+        "ci95": [0.09869646182495345, 0.14338919925512103]
+      }
+    }
+  ]
+}
