@@ -3,18 +3,20 @@
 验证日期：2026-12-22。环境：Windows 11 家庭版（10.0.26200）、PowerShell、
 Python 3.13.3（`<python-executable>`）。
 
-> 2026-12-22 补充：已新增 Linux CI 真实 Docker 门禁
-> （`.github/workflows/docker-gate.yml`、`scripts/docker_gate.sh`）并将基础镜像锁定到
-> Docker Hub OCI index digest；本机无 Docker，GitHub hosted runner 的 CI 证据见
-> [Linux CI Docker 门禁](ci-docker-gate.md)，本文第 7 节的真实 Docker 未验证项在获得
-> runner 证据前仍保持未验证。
+> 2026-12-23 更新：GitHub hosted Linux runner 的真实 Docker CI 已通过
+> （[`docker-gate` run 51308251376](https://github.com/chenanping12-dotcom/IssueLens/actions/runs/51308251376)，
+> 镜像/容器/stop/日志真实证据见 [Linux CI Docker 门禁](ci-docker-gate.md) 第 6.1 节）。
+> 本文保留本机 Windows 无 Docker 环境下的精确阻塞探测与替代验证记录；第 7 节已同步
+> 标注哪些项目后来由 runner 验证、哪些仍是部署限制。
 
 ## 1. 结论摘要
 
-- **真实 Docker 构建与容器冒烟未执行**：本机没有可用的 `docker` CLI 或 daemon，
+- **本机真实 Docker 构建与容器冒烟未执行**：本机没有可用的 `docker` CLI 或 daemon，
   也没有 Podman、nerdctl 或已安装的 WSL 发行版。`docker version`、`docker info`、
-  `docker build`、`docker run`、`docker inspect` 均无法运行，因此镜像构建结果、容器启动、
-  容器内 `HEALTHCHECK` 调度与 `docker stop` 退出状态在本机**未实测**。
+  `docker build`、`docker run`、`docker inspect` 在本机均无法运行；2026-12-23 已由
+  GitHub hosted Linux runner 真实执行并通过，镜像 ID、容器运行、`HEALTHCHECK`、API、
+  只读探针与 `docker stop`/SIGTERM 证据见
+  [Linux CI Docker 门禁](ci-docker-gate.md) 第 6.1 节。
 - **已完成可执行的替代验证**：按 `Dockerfile` 的 `COPY` 结果重建镜像根目录（不含
   `data/`、`reports/`、`benchmarks/`、`tests/`、`scripts/`、`docs/`，仅保留包内脱敏夹具），
   在干净环境变量下以 `python -m issuelens serve` 分别运行完整快照（默认 Stage 2）与
@@ -221,7 +223,7 @@ wsl.exe -l -v
 Get-Content '%USERPROFILE%\.docker\contexts\meta\<context-id>\meta.json'
 ```
 
-### 5.2 未执行的真实 Docker 命令（因阻塞未运行）
+### 5.2 本机未执行的真实 Docker 命令（真实 CI 运行见 ci-docker-gate.md）
 
 ```powershell
 docker build -t issuelens:local .
@@ -284,26 +286,33 @@ python -m issuelens gate
 | HEALTHCHECK 资源边界 | `--interval=30s --timeout=5s --start-period=180s --retries=3`；探测命令 `timeout=4` 秒，请求 `/ready` |
 | 内存/CPU/PID 限制 | 仓库中**未配置**任何容器级内存、CPU 或 PID 限制；`Dockerfile` 本身无法表达此类运行时限制 |
 | 完整快照 Stage 2 实测（替代运行，非容器） | 启动（含索引构建）38.61 秒；工作集 629.8 MiB、峰值 629.8 MiB、页文件使用 619.8 MiB（Windows 11 / Python 3.13.3） |
-| 建议 | 实际运行完整快照时显式设置资源上限并为 Stage 2 留足内存余量，例如先以 `--memory=1g --cpus=1 --pids-limit=256` 在目标 Linux 宿主验证；内存限制过低可能在首次启动建索引时被 OOM kill。仅用合成夹具可改用 `--retriever bm25` 降低内存。以上限制参数**未在真实 Docker 中验证** |
+| 建议 | 实际运行完整快照时显式设置资源上限并为 Stage 2 留足内存余量，例如先以 `--memory=1g --cpus=1 --pids-limit=256` 在目标 Linux 宿主验证；内存限制过低可能在首次启动建索引时被 OOM kill。仅用合成夹具可改用 `--retriever bm25` 降低内存。CI 已用 34 条合成夹具验证 `--memory=512m --cpus=1 --pids-limit=128`；上述完整快照建议限制参数**未在真实 Docker 中验证** |
 
-## 7. 已知限制与未验证项
+## 7. 已知限制与后续事项
 
-- **真实 Docker 构建/运行未验证**：无 Docker CLI/daemon，因此没有实际镜像 ID、镜像层、
-  构建缓存、基础镜像拉取、容器文件系统权限（UID 65532 读取 `/app` 与挂载卷）、
-  容器内 `HEALTHCHECK` 状态转换、`docker logs` 与 `docker stop` 退出码数据。
-- **容器内 SIGTERM/退出未验证**：`serve` 正常启动路径已在主线程显式处理 `SIGTERM`
+- **本机真实 Docker 构建/运行未执行（已由 GitHub Linux runner 验证）**：本机无 Docker
+  CLI/daemon，本文前面的阻塞探测与替代运行记录仍是真实的本机历史证据。2026-12-23 的
+  `docker-gate` run `51308251376` 已在 GitHub hosted Linux runner 真实完成
+  `docker build --pull`、容器运行、`HEALTHCHECK`、UID/只读挂载、API、日志与 `docker stop`；
+  真实 `image_id=sha256:5d2c9132637a1e6d834469f1b45794c7cfdd70eeca9fe71e65098fcbe0f28580`，
+  完整证据见 [ci-docker-gate.md](ci-docker-gate.md) 第 6.1 节。
+- **容器内 SIGTERM/退出**：`serve` 正常启动路径已在主线程显式处理 `SIGTERM`
   （信号处理分支向 stderr 写入固定无输入标记 `{"event":"shutdown_signal","signal":"SIGTERM"}`，
   主线程信号处理器抛出异常中断 `serve_forever`，`finally` 关闭监听并退出 **0**，不在
-  服务线程调用会自锁的 `shutdown()`），本地子进程回归已验证退出码 0 与标记只出现一次；
-  真实 Linux 容器内 `docker stop` 的 `ExitCode=0`、停止耗时及停止前无标记/停止后恰一次
-  标记仍待 Docker runner 验证。Windows 替代运行的强制终止返回码 1 不可用于推断容器退出状态。
-- **基础镜像已固定 digest（真实拉取/构建未验证）**：`Dockerfile` 已改为
+  服务线程调用会自锁的 `shutdown()`）。本地子进程回归已验证退出码 0 与标记只出现一次；
+  真实 Linux runner 的 artifact 已确认 `docker stop` 后 `ExitCode=0`、
+  `elapsed_seconds=0`、停止前 `prestop_running=true`、停止前无标记/停止后恰一次标记
+  （见 [ci-docker-gate.md](ci-docker-gate.md) 第 6.1 节）。Windows 替代运行的强制终止
+  返回码 1 不可用于推断容器退出状态。
+- **基础镜像 digest 锁定（真实拉取/构建已由 runner 验证）**：`Dockerfile` 已改为
   `FROM python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534`，
-  digest 经 Docker Hub Registry API 核验（见 [ci-docker-gate.md](ci-docker-gate.md)）；
-  本机无 Docker，尚未执行真实 `docker build --pull`。
+  digest 经 Docker Hub Registry API 核验；本机无 Docker，未在本机执行真实
+  `docker build --pull`，GitHub Linux runner 已用 `--pull` 成功构建并产出上述真实镜像 ID
+  （见 [ci-docker-gate.md](ci-docker-gate.md) 第 6.1 节）。
 - **原生 Linux 绑定挂载权限**：容器以 UID/GID 65532 运行，Linux 宿主上的
-  `data/processed/reports.jsonl` 需对该 UID 可读（例如 world-readable 或匹配属主/ACL）；
-  Windows Docker Desktop 的文件共享通常可读，但本机未实测。
+  `data/processed/reports.jsonl` 需对该 UID 可读（例如 world-readable 或匹配属主/ACL）。
+  GitHub Linux runner 已用合成夹具验证只读 bind mount 与 UID 65532 读取/写入拒绝
+  （`EROFS`）；实际完整快照的宿主文件权限仍需部署时确认，Windows Docker Desktop 本机未实测。
 - **内存与启动时间**：完整快照 Stage 2 约 630 MiB 工作集，首次启动约 38.6 秒（本机）；
   资源受限宿主可能更慢，`HEALTHCHECK` 的 `start-period=180s` 需按实际宿主复核。
 - **服务安全边界**：无鉴权、无 TLS、无速率限制，只应通过 `-p 127.0.0.1:8765:8765`

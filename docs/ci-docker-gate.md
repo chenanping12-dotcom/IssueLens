@@ -9,10 +9,13 @@ IssueLens 镜像执行**真实** `docker build`、启动容器、等待 Docker `
 
 - **已完成实现**：最小 GitHub Actions workflow、真实 Docker 门禁脚本、产物校验器、
   单元测试与文档均已加入仓库；`serve` 正常启动路径已显式处理 `SIGTERM` 并优雅退出。
-- **真实 GitHub runner 证据待补录**：owner 已明确授权创建公开仓库并运行 CI；首次提交
-  推送后将由 `.github/workflows/docker-gate.yml` 在 `ubuntu-latest` 上执行真实 Docker
-  构建与运行门禁。获得真实 runner 的日志、镜像 ID、workflow run 链接与 `docker inspect`
-  实测数据前，本文不预填这些结果。
+- **真实 GitHub Linux runner 已通过（2026-12-23）**：owner 授权后已创建公开仓库
+  [`chenanping12-dotcom/IssueLens`](https://github.com/chenanping12-dotcom/IssueLens)，
+  初始提交 `27a77ca730d1d863b8bd3d55bfaf18f13a48c4b8` 自动触发的
+  [`docker-gate` run 51308251376](https://github.com/chenanping12-dotcom/IssueLens/actions/runs/51308251376)
+  全部步骤成功（job 约 1m8s）。真实 `docker build --pull`、容器启动/HEALTHCHECK/UID/只读
+  探针/API/真实 `docker stop` 与停止前后日志标记均通过，镜像 ID、容器 ID、摘要与
+  artifact digest 见第 6.1 节。
 - **本机无 Docker/Linux runner**：`Get-Command docker,podman,nerdctl` 无结果，
   `wsl.exe -l -v` 明确提示没有已安装的 Linux 发行版（既有详细探测见
   [docker-verification.md](docker-verification.md)），因此未在本机执行真实
@@ -30,8 +33,9 @@ IssueLens 镜像执行**真实** `docker build`、启动容器、等待 Docker `
   `method/path/status` 不再回显到控制台或可上传摘要。另在本机 Git Bash 以**假 Docker/curl**
   运行 `scripts/docker_gate.sh` 的 normal/early_exit/no_sigterm/preexisting_marker 场景（仅验证
   脚本编排与校验逻辑，**不是**真实 Docker 证据）。
-- **未伪称真实运行**：本文所有“真实 Docker 结果”栏位在获得 runner 证据前保持为空；
-  workflow 运行后应在 GitHub Actions 或具备 Linux Docker 的机器上核对并补录真实证据。
+- **真实与替代证据分开记录**：第 6.1 节来自真实 GitHub hosted Linux runner 的
+  `docker-gate-evidence` artifact 与 job log；第 6.2 节是此前本机 Windows 无 Docker 时的
+  替代验证（含 Bash 假 Docker/curl 模拟），明确标注不是真实容器证据。
 
 ## 2. 新增/修改文件
 
@@ -43,7 +47,7 @@ IssueLens 镜像执行**真实** `docker build`、启动容器、等待 Docker `
 | `scripts/docker_gate_check.py` | 校验镜像 inspect、容器运行原始证据、固定合成夹具 cutoff 候选数/返回 ID、stop 前 running 状态与 stop 前后日志摘要的固定 SIGTERM 标记、退出码 0 与 stop 时限、日志摘要；启动摘要只构造固定状态/计数，整份上传摘要按固定结构白名单复核，`method/path/status` 严格白名单且诊断固定不回显原值；只生成白名单摘要 |
 | `tests/test_docker_ci.py` | Dockerfile/workflow/脚本静态契约、校验器正反例、夹具候选/ID、stop 证据（提前退出 0/无 SIGTERM/正常信号/标记重复或非法）、日志白名单与原值不泄露 CLI 回归、启动横幅嵌套 host/retriever/holdout_used 不进入摘要的三处回归与正常摘要结构检查、产物白名单、Linux 失败清理与 Bash 假 Docker/curl 四场景回归 |
 | `Dockerfile` | 基础镜像由浮动 tag 改为锁定 OCI index digest，其余 labels/CMD/HEALTHCHECK 未改 |
-| `.dockerignore` / `.gitignore` | 排除 `.github/`、`docker-gate-artifacts/`，保留包内合成夹具 |
+| `.dockerignore` / `.gitignore` | 排除 `data/`、`reports/`、`.github/`、`docker-gate-artifacts/`、`.env*`、密钥/令牌/日志/临时文件与构建缓存；保留包内合成夹具 |
 | `tests/test_api.py` | `.dockerignore` 用例补充 `.github` 与 CI 产物目录排除断言；新增 `serve` `SIGTERM` 处理器固定标记、退出码 0 与无信号（`SIGINT`）不产生标记的进程级回归 |
 | `README.md` / `docs/triage-api.md` / `docs/docker-verification.md` | 指向本文并更新验证状态 |
 
@@ -136,7 +140,39 @@ FROM python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a2
 `tests/test_docker_ci.py`。如果未来网络无法访问 Docker Hub，构建会失败关闭，不会
 静默退回浮动 tag。
 
-## 6. 已执行的本地验证（非真实 Docker）
+## 6. 已执行的验证结果
+
+### 6.1 真实 GitHub Linux runner（2026-12-23）
+
+- 仓库：`https://github.com/chenanping12-dotcom/IssueLens`（public，默认分支 `main`）。
+- 提交：`27a77ca730d1d863b8bd3d55bfaf18f13a48c4b8`（`Initial IssueLens project import`），由
+  `push` 自动触发。
+- Workflow run：[`51308251376`](https://github.com/chenanping12-dotcom/IssueLens/actions/runs/51308251376)，
+  `status=completed`、`conclusion=success`；job
+  [`158500390291`](https://github.com/chenanping12-dotcom/IssueLens/actions/runs/51308251376/job/158500390291)
+  起止 `2026-12-23T10:21:54Z`–`10:23:02Z`，总耗时约 1m8s；其中真实 Docker 步骤
+  `Real Docker build and container runtime gate` 于 `10:22:44Z`–`10:22:58Z` 成功，
+  `Compile`、`Unit tests`、`Retrieval gate self-check`、`Upload Docker gate evidence`
+  等全部步骤均为 `success`。首次运行即通过，未发生需要修复后重试的 CI 失败。
+- Artifact：`docker-gate-evidence`（artifact ID `17652785876`，2306 bytes，digest
+  `sha256:5c655f139c73936d0a2076bd604f501d67f94bcf4c033aab74456d36c0b9fc64`，上传 4 个
+  白名单摘要文件；下载链接
+  `https://github.com/chenanping12-dotcom/IssueLens/actions/runs/51308251376/artifacts/17652785876`）。
+- 真实容器运行结果（artifact 内摘要原文核对）：
+
+| 证据 | 真实 Linux runner 结果 |
+| --- | --- |
+| `gate-status.json` | `{"exit_code": 0, "reason": "ok", "stage": "done", "status": "succeeded"}` |
+| 镜像构建 | `docker build --pull` 成功；真实 `image_id=sha256:5d2c9132637a1e6d834469f1b45794c7cfdd70eeca9fe71e65098fcbe0f28580`；基础镜像 `python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534`；`user=65532:65532`、`working_dir=/app`、`healthcheck=present`（`interval=30s`/`timeout=5s`/`start-period=180s`/`retries=3`） |
+| 容器启动/健康 | 容器 ID `6dd3c996d143b971ab29b4aa7c4ae662f1d6b1ed4f5521f115289203afde3f73`；`docker_health=healthy`；`reports=34`、`holdout_used=false`、`retriever=qtf_char_tb_rrf_eq`、`retrieval_version=issuelens-stage2-qtf_char_tb_rrf_eq/v1`、`retrieval_sha256=bc56d8fd...`；`/ready` 返回 `ready=true, indexed_docs=34` |
+| 非 root/限制 | `exec_uid_gid=65532 65532`；`memory=536870912`、`memory_swap=536870912`、`nano_cpus=1000000000`、`pids_limit=128`；端口仅发布 `127.0.0.1:8765` → `8765/tcp` |
+| 只读挂载/安全 | `/app/data` 为只读 bind mount（`inspect_rw=false`、`read_only=true`），容器内写探针实际返回 `EROFS`；宿主挂载快照 `d1df7c2d...` 在运行/停止前后 `unchanged=true` |
+| 真实 `/search` | `status=ok`、`candidate_count=26`（等于固定夹具截止时刻前集合 26/34）、`returned_ids=[900109, 900002, 900110]`、`returned_ids_all_before_cutoff=true`、`result_count=3`、`result_keys=[id,rank,score]` |
+| 真实停止/SIGTERM | `stop.command_ok=true`、`ExitCode=0`、`elapsed_seconds=0`（上限 5s、timeout 10s）；`prestop_running=true`；`sigterm_evidence`: 停止前标记 `false`、停止后标记 `true`（`shutdown_signal:SIGTERM`），证明真实 `docker stop` 触发了应用信号处理分支而非对已退出容器的空操作 |
+| 真实日志摘要 | `log-summary.txt` 仅含固定启动摘要（`status=serving`、`service=issuelens-query`、`endpoint_count=5`）、4 条白名单访问事件（`GET /health`、`GET /ready`、`POST /search`、`GET /ready`，均 200）、1 条固定 `shutdown_signal` 标记与统计行（`total_lines=6`、`json_lines=6`、`redacted_other_lines=0`、`ready_200=2`、`sigterm_evidence_observed=true`）；不含任何启动原值/子树/键名 |
+| CI 测试/gate 步骤 | `Compile` 成功；`Unit tests`：`Ran 160 tests in 20.665s`；`Retrieval gate self-check`：`Ran 160 tests in 19.437s`、`Synthetic contract gate passed: True`、`Candidate-pool regression blocked: True` |
+
+### 6.2 本地替代验证（非真实 Docker）
 
 环境：Windows 11、Python 3.13.3（`py -3.13`）、Git for Windows bash；无 Docker。
 
@@ -167,51 +203,33 @@ UID/GID 非 65532、固定夹具行数或时间戳篡改、日志含合成标题
 上传摘要因结构字段/计数不在白名单而被固定错误消息拒绝（错误不回显原键/原值）。
 服务侧覆盖 `SIGTERM` 处理器固定标记、子进程退出码 0 与无 `SIGTERM` 路径不产生标记。
 
-## 7. 阻塞解除后的真实运行方式与待补录证据
+## 7. 真实运行复核与持续注意事项
 
-1. 将仓库接入已授权的 GitHub 远程（由仓库所有者决定；本次未创建远程、未推送），
-   确保 `data/private` 与真实原始/处理数据不被提交（`.gitignore` 已忽略 `/data/`、
-   `/reports/`）；push/PR 会自动触发，或 `workflow_dispatch` 手动触发；
-2. 在 GitHub Actions 页面查看 `docker-gate` run，下载 `docker-gate-evidence` artifact；
-   将 run URL、镜像 ID、`gate-status.json`、`image-summary.json`、`runtime-summary.json`
-   （含 `health`、`search.returned_ids`、`readonly_write_test`、`stop.prestop_running`、
-   `stop.sigterm_evidence`、`stop.exit_code`/`stop.elapsed_seconds`、`mount.unchanged`）
-   与 `log-summary.txt`（含固定 `shutdown_signal` 标记与 `sigterm_evidence_observed`）补录到本文；
-3. 或在一台已授权的 Linux Docker 主机上直接运行 `bash scripts/docker_gate.sh`，
-   检查 `docker-gate-artifacts/` 下的上述 4 个摘要文件（该目录已被
-   `.gitignore`/`.dockerignore` 排除；原始证据在临时目录校验后删除）。
-
-**真实 Docker 未验证项**（需要 runner 证据逐项确认）：
-
-- 真实 `docker build --pull` 能否拉取并构建已锁定 digest 的 `python:3.13-slim` 镜像；
-- 容器内 `/app` 与只读挂载对 UID 65532 的可读性、`HEALTHCHECK` 首次探测时间与
-  `start-period=180s` 下达到 `healthy` 的实际耗时；
-- 512 MiB / 1 CPU / 128 PID 限制在真实 Linux cgroup 下是否足够且被正确执行；
-- 容器内 `/health`、`/ready`、`POST /search` 的真实 HTTP 行为（本地进程级与假
-  Docker 已覆盖同一代码路径，但不是容器网络/镜像文件系统证据）；
-- 容器收到 SIGTERM 后的真实退出码与耗时（预期 `ExitCode=0` 且 `stop.elapsed_seconds <= 5`，
-  需真实 `docker inspect`/`docker stop` 确认不是 137 或 143；本地仅做了进程信号回归与
-  假 Docker/curl 脚本模拟）；
-- 真实容器中停止前日志确实无 SIGTERM 标记、`docker stop` 后日志恰好出现一次真实应用
-  信号处理分支写入的 `{"event":"shutdown_signal","signal":"SIGTERM"}`，且停止前容器
-  确为 `running`（本地已覆盖校验器、服务子进程信号与 Bash 假 Docker/curl 场景，但仍需
-  真实 `docker logs`/`docker inspect` 证据；本机无 Docker）；
-- 容器只读挂载探针在真实 Linux bind mount 上确实返回 `errno.EROFS`（本机仅做校验器与静态
-  断言；真实挂载仍需 runner 证据）；
-- 真实容器 `/search` 响应的 `candidate_count` 与返回 ID 与固定合成夹具截止时刻前集合一致
-  （本地假 Docker 用真实本地 API 响应与夹具已覆盖校验逻辑）；
-- `docker run` 创建容器后启动失败的清理路径（Linux fake-docker 单测已加入测试套件、本机
-  Windows 跳过；本机另以 Git Bash 临时 harness 复现；真实 Docker 仍需 runner 证据）；
-- 容器内日志是否确实只有固定 schema（校验器与本地 API 测试已覆盖，仍以真实
-  `docker logs` 为准；原始启动横幅身份字段只用于本地识别横幅，上传摘要仅保留固定
-  `status/service/endpoint_count`，仍需 runner 确认真实日志结构与摘要一致）；
-- GitHub Actions `ubuntu-latest` 上 `actions/checkout@v4`、`actions/setup-python@v5`、
-  `actions/upload-artifact@v4` 的实际兼容行为（本次仅做 YAML 语法与静态契约检查）。
+1. 公开仓库、初始提交、workflow run、artifact ID/digest 与真实容器摘要见第 6.1 节；
+   复跑可由 push/PR 自动触发或 `workflow_dispatch` 手动触发。可用以下命令复核日志与 artifact：
+   `gh run view 51308251376 --repo chenanping12-dotcom/IssueLens --log`；
+   `gh run download 51308251376 --repo chenanping12-dotcom/IssueLens --name docker-gate-evidence --dir <dir>`
+   （artifact 保留 7 天；关键证据已记录在本文）。
+2. 真实 runner 已确认：锁定 digest 的 `docker build --pull`、容器 UID 65532、只读 bind mount
+   与 `EROFS`、HEALTHCHECK 达到 `healthy`、`/health`/`/ready`/`POST /search` 真实 HTTP 行为、
+   内存/CPU/PID 限制配置、真实 `docker stop` 的 `ExitCode=0` 与 `elapsed_seconds=0`、停止前
+   `running`、停止前无标记/停止后恰一次真实 SIGTERM 标记、宿主挂载快照不变、合成夹具
+   `candidate_count=26` 与返回 ID 截止时刻校验、固定结构日志摘要，以及 Actions
+   `checkout@v4`/`setup-python@v5`/`upload-artifact@v4` 的实际运行。首次 `healthy` 的精确等待
+   秒数未单独写入 artifact（整个真实 Docker 步骤耗时约 14 秒）。
+3. 未主动注入的真实故障/扩展场景保持未验证：真实 `docker run` 启动失败清理（已有 Linux
+   fake-docker 单测与 Bash 假 Docker/curl 回归）、断网/离线构建、多架构或非 `linux/amd64`
+   构建、以及完整 24,758 条快照在 512 MiB 容器中的运行（CI 仅使用 34 条合成夹具；完整
+   Stage 2 快照需要至少 1 GiB 内存余量）。这些不阻塞当前合成夹具门禁；若后续修改 Dockerfile、
+   workflow、依赖或校验器，应重新触发并更新真实 run 证据。
 
 ## 8. 安全与数据边界
 
 - CI 只挂载 34 条合成夹具（`benchmarks/corpus.jsonl`）到 `/app/data:ro`，不挂载、
   不读取、不哈希真实 `data/private` 或 holdout；相关命令与脚本中不出现真实数据路径。
+  公开仓库提交前已审核 63 个文件并确认 `/data/`（含 raw/processed/private）、`/reports/`、
+  密钥/令牌/`.env*`/日志/临时文件均被 `.gitignore` 排除且未进入初始提交；公开内容仅保留
+  合成夹具、脱敏证据与项目文档，文档中的本机用户绝对路径已改为占位符。
 - 门禁不会保存或上传容器原始日志、HTTP 响应或 inspect；artifact 仅含 4 个白名单摘要
   （`gate-status.json`、`image-summary.json`、`log-summary.txt`、`runtime-summary.json`），
   不含真实工单正文、标签字段或密钥。日志摘要只接受固定事件 schema 与

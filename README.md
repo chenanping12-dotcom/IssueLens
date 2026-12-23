@@ -10,9 +10,9 @@ Stage 2 交付可复跑检索候选实验；本地服务把通过检验的检索
 [第一版检索说明](docs/retrieval-benchmark.md) 记录基准类别、门禁拦截证据、真实快照基线与限制；
 [Stage 2 实验报告](docs/retrieval-experiments.md) 记录 CPU 离线候选对比；
 [triage API 与本地部署](docs/triage-api.md) 说明新接口、安全边界、容器与测量命令；
-Docker 不可用环境下的精确阻塞证据、静态核对与替代可执行验证见
+本机无 Docker 时的精确阻塞探测、静态核对与替代可执行验证见
 [Docker 验证记录](docs/docker-verification.md)；
-Linux CI 真实 Docker 构建/运行门禁（workflow、资源限制、日志脱敏与当前阻塞）见
+Linux CI 真实 Docker 构建/运行门禁（workflow、资源限制、日志脱敏与真实 GitHub runner 证据）见
 [Linux CI Docker 门禁](docs/ci-docker-gate.md)；
 [人工复核与可信评测闭环](docs/human-review.md) 定义脱敏复核 JSONL schema、导入校验、
 合成契约夹具与只读离线评估指标；
@@ -190,9 +190,11 @@ holdout。安装版默认不再从包父目录推测仓库数据，数据不在�
 合成的契约演示数据，不是真实人工标注；导入校验拒绝与场景矛盾的判定组合，
 `reviewer_id` 只校验脱敏格式、不能证明真实身份；默认 agreement 在缺少多评审者条目时
 明确返回 `unavailable`，`unknown` 不计入误报分母；已加入 `.github/workflows/docker-gate.yml`
-与 `scripts/docker_gate.sh` 的最小 Linux CI 真实 Docker 门禁，但当前目录不是 Git 仓库且
-无远程，尚未在 GitHub runner 实际执行（见[Linux CI Docker 门禁](docs/ci-docker-gate.md)），
-本阶段未实现 learned ranker、review UI，也未写回训练集或生产数据。详见
+与 `scripts/docker_gate.sh` 的最小 Linux CI 真实 Docker 门禁，并已在公开仓库
+`chenanping12-dotcom/IssueLens` 的 GitHub hosted Linux runner 上通过
+（[run 51308251376](https://github.com/chenanping12-dotcom/IssueLens/actions/runs/51308251376)；
+见[Linux CI Docker 门禁](docs/ci-docker-gate.md)），本阶段未实现 learned ranker、review UI，
+也未写回训练集或生产数据。详见
 [docs/retrieval-benchmark.md](docs/retrieval-benchmark.md)、
 [docs/triage-api.md](docs/triage-api.md) 与
 [docs/human-review.md](docs/human-review.md)。

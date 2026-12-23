@@ -256,12 +256,13 @@ Linux CI 真实 Docker 门禁已实现于 `.github/workflows/docker-gate.yml` �
 `scripts/docker_gate.sh`（合成夹具、只读挂载、`--memory=512m`/`--cpus=1`/`--pids-limit=128`、
 HEALTHCHECK 等待、UID 65532、停止前 `running` 与真实 SIGTERM 处理标记的前后日志校验、
 预期退出码 0 与日志脱敏校验，产物仅 4 个白名单摘要；访问日志 `method/path/status`
-严格白名单，非法搜索 ID 与日志原值不回显），但当前工作目录不是
-Git 仓库且无远程，尚未在 GitHub runner 实际执行；详见
-[Linux CI Docker 门禁](ci-docker-gate.md)。该 512 MiB 限制仅用于 34 条合成夹具冒烟，
+严格白名单，非法搜索 ID 与日志原值不回显），并已在公开仓库
+`chenanping12-dotcom/IssueLens` 的 GitHub hosted Linux runner 上通过
+（[run 51308251376](https://github.com/chenanping12-dotcom/IssueLens/actions/runs/51308251376)；
+真实 Docker 构建/运行证据见[Linux CI Docker 门禁](ci-docker-gate.md)）。该 512 MiB 限制仅用于 34 条合成夹具冒烟，
 完整快照仍需按下方实测另留余量。运行时未在仓库中配置容器内存/CPU/PID 限制；完整快照 Stage 2 的替代运行工作集约
 630 MiB、启动约 38.6 秒（Windows 11 / Python 3.13.3），建议实际容器至少预留 1 GiB
-内存余量并显式设置 `--memory`/`--cpus`/`--pids-limit`（未在 Docker 中验证）。
+内存余量并显式设置 `--memory`/`--cpus`/`--pids-limit`（完整快照限制未在真实 Docker 中验证）。
 容器以 UID/GID 65532 运行，Linux 原生绑定挂载需保证数据文件对该 UID 可读；仍只能用
 `-p 127.0.0.1:8765:8765` 发布到回环地址。
 
@@ -340,9 +341,10 @@ py -m issuelens gate                        # Stage 1 发布门禁自检（门�
   但请求方仍可枚举回放 ID；`/health` 与 `/query` 为兼容保留语料总数。只能本机使用。
 - 文本上限为固定字符数；超长正文会被 400 拒绝而不是截断。检索只做标题/正文词项与
   字符片段匹配，不做中文分词，也不理解语义。
-- 容器镜像未在本机实际构建运行（Docker 不可用，见 [Docker 验证记录](docker-verification.md)）；
-  Linux CI 真实 Docker 门禁与基础镜像 digest 锁定已加入（`python:3.13-slim@sha256:608ead...`，
-  见 [Linux CI Docker 门禁](ci-docker-gate.md)），但当前目录非 Git 仓库/无远程，尚未在
-  GitHub runner 实际执行。容器以 UID 65532 运行而要求 Linux 绑定挂载数据对该 UID 可读；
+- 容器镜像未在本机实际构建运行（本机 Docker 不可用，见 [Docker 验证记录](docker-verification.md)）；
+  Linux CI 真实 Docker 门禁与基础镜像 digest 锁定已加入（`python:3.13-slim@sha256:608ead...`），
+  并已在公开仓库 `chenanping12-dotcom/IssueLens` 的 GitHub hosted Linux runner 上通过
+  （[run 51308251376](https://github.com/chenanping12-dotcom/IssueLens/actions/runs/51308251376)，
+  见 [Linux CI Docker 门禁](ci-docker-gate.md)）。容器以 UID 65532 运行而要求 Linux 绑定挂载数据对该 UID 可读；
   仓库未配置运行级内存/CPU/PID 限制，CI 只用 512 MiB/1 CPU/128 PID 冒烟合成夹具，
   完整快照部署仍需显式按实测设置。
