@@ -34,12 +34,29 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import config
+from . import config, webapp
 from .replay import ReplayCorpus, ReplayRecord
 from .retrieval import TimeAwareBM25Index
 from .retrieval_candidates import CandidateSpec, TimeAwareFusionIndex, build_candidate_index
 
 SERVICE_NAME = "issuelens-query"
+
+# 公开静态示例包只允许这一份 canonical 合成夹具语料（SHA-256 固定，构建与
+# 前端发布清单都会核验）。真实/自定义语料可以用于本机 live 服务，但必须
+# 在来源元数据中标为非合成，且不能进入 Pages 公开构建。
+CANONICAL_SYNTHETIC_CORPUS_SHA256 = (
+    "19eff4be8473d4c7665472fd33ef71209d00b5918af5106f5aea2493649384d4"
+)
+DATA_ORIGIN_SYNTHETIC = "synthetic_fixture"
+DATA_ORIGIN_CUSTOM = "custom_corpus"
+DATA_ORIGIN_LOCAL_REAL = "local_real"
+DATA_ORIGIN_UNKNOWN = "unknown"
+DATA_ORIGINS = (
+    DATA_ORIGIN_SYNTHETIC,
+    DATA_ORIGIN_CUSTOM,
+    DATA_ORIGIN_LOCAL_REAL,
+    DATA_ORIGIN_UNKNOWN,
+)
 
 
 def default_corpus_path() -> Path:
@@ -175,9 +192,11 @@ def _bind_index(index: object, proxy: _SingleQueryCorpus) -> object:
 
     倒排表、长度数组等大对象只读共享；仅 ``_corpus`` 与融合子索引的 ``_legs`` 被复制，
     因此复用 Stage 2 原始打分实现，不改动 ``retrieval.py`` / ``retrieval_candidates.py``。
+    融合索引按 ``_legs`` 结构判断而不是按类身份，避免测试重载模块后出现“旧类实例”
+    未被递归绑定、查询落到真实语料 ``query_id`` 的回归。
     """
     clone = copy.copy(index)
-    if isinstance(index, TimeAwareFusionIndex):
+    if hasattr(index, "_legs"):
         clone._legs = tuple(  # type: ignore[attr-defined]
             (_bind_index(leg, proxy), weight) for leg, weight in index._legs
         )
@@ -336,6 +355,8 @@ class RetrievalService:
             self._retrieval_version = "issuelens-stage2-qtf_char_tb_rrf_eq/v1"
         self._retrieval_sha256 = _runtime_sha256(self._candidate_sha256, self._dependencies)
         self._low_confidence_threshold = float(LOW_CONFIDENCE_THRESHOLDS[self._retriever])
+        # 默认 fail closed：直接传入内存语料或未知来源时不宣称合成夹具。
+        self._data_origin = DATA_ORIGIN_UNKNOWN
         # 语料按 (created_utc, stable id) 排序，iter_timeline 的创建时间单调不减。
         self._times: Tuple[dt.datetime, ...] = tuple(
             created for created, _record in corpus.iter_timeline()
@@ -344,12 +365,23 @@ class RetrievalService:
 
     @classmethod
     def from_corpus_path(cls, path: Path, **kwargs: Any) -> "RetrievalService":
-        config.reject_private_path(path)
-        return cls(ReplayCorpus.from_reports_jsonl(Path(path)), **kwargs)
+        actual = Path(path)
+        config.reject_private_path(actual)
+        service = cls(ReplayCorpus.from_reports_jsonl(actual), **kwargs)
+        service._data_origin = classify_corpus_source(actual)
+        return service
 
     @property
     def reports(self) -> int:
         return len(self._corpus)
+
+    @property
+    def data_origin(self) -> str:
+        return self._data_origin
+
+    def source_metadata(self) -> dict:
+        """返回 live 数据来源分级，未知/缺失来源 fail closed 为非合成。"""
+        return source_metadata(self._data_origin)
 
     @property
     def retriever(self) -> str:
@@ -409,6 +441,7 @@ class RetrievalService:
             "retriever": self._retriever,
             "retrieval_version": self._retrieval_version,
             "retrieval_config": self.retrieval_metadata(),
+            **self.source_metadata(),
         }
 
     def readiness(self) -> dict:
@@ -424,6 +457,7 @@ class RetrievalService:
             "retrieval_config": self.retrieval_metadata(),
             "reports": len(self._corpus),
             "indexed_docs": self._indexed_docs,
+            **self.source_metadata(),
         }
 
     def _validate(self, query_id: object, top_k: object, include_text: object) -> tuple[str, int, bool]:
@@ -560,10 +594,12 @@ class QueryRequestHandler(BaseHTTPRequestHandler):
     @staticmethod
     def _log_route(path: str) -> str:
         """访问日志只记录固定路由模板，避免回放 ID 与未知路径进入日志。"""
-        if path in ("/health", "/ready", "/search", "/query"):
+        if path in ("/health", "/ready", "/search", "/query", "/"):
             return path
         if path.startswith("/query/"):
             return "/query/<query_id>"
+        if path in webapp.STATIC_ROUTE_PATHS:
+            return "<static>"
         return "<unknown>"
 
     def log_request(self, code: Any = "-", size: Any = "-") -> None:
@@ -599,6 +635,55 @@ class QueryRequestHandler(BaseHTTPRequestHandler):
 
     def _error(self, status: int, code: str, detail: str, headers: Optional[dict] = None) -> None:
         self._send_json(status, {"error": code, "detail": detail}, headers)
+
+    def _send_static(self, relative: str, content_type: str) -> None:
+        """只按 webapp 固定白名单读取静态文件，不接受请求路径拼接。"""
+        root = getattr(self.server, "static_root", None)
+        if root is None:
+            root = webapp.web_root()
+        path = Path(root) / relative
+        try:
+            body = path.read_bytes()
+        except OSError:
+            self._error(404, "not_found", "未找到该静态资源")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            "connect-src 'self'; img-src 'self' data:; base-uri 'none'; "
+            "form-action 'self'; frame-ancestors 'none'",
+        )
+        # TODO(server-header): 以上含 frame-ancestors/X-Frame-Options 的响应头只在本机
+        # 或自托管服务生效；GitHub Pages 静态托管无法设置自定义响应头。未来自托管
+        # 部署必须在服务器/反向代理层配置同等响应头，再对外宣称防嵌入生效。
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _handle_get_static(self, path: str, query: str) -> bool:
+        """返回 True 表示已处理；未命中白名单时返回 False 交给 API 路由。"""
+        relative = webapp.ROUTE_TO_FILE.get(path)
+        if relative is None:
+            return False
+        if query:
+            params = urllib.parse.parse_qs(query, keep_blank_values=True)
+            allowed_mode = (
+                path == "/"
+                and set(params) == {"mode"}
+                and len(params.get("mode", ())) == 1
+                and params["mode"][0] in ("static", "live")
+            )
+            if not allowed_mode:
+                self._error(400, "invalid_request", "静态资源不接受该查询参数")
+                return True
+        self._send_static(relative, webapp.CONTENT_TYPES[relative])
+        return True
 
     @staticmethod
     def _single_param(params: Dict[str, list], name: str) -> Optional[str]:
@@ -727,6 +812,8 @@ class QueryRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+        if self._handle_get_static(path, parsed.query):
+            return
         if path == "/health":
             if parsed.query:
                 self._error(400, "invalid_request", "GET /health 不接受查询参数")
@@ -770,7 +857,7 @@ class QueryRequestHandler(BaseHTTPRequestHandler):
                 self._single_param(params, "text"),
             )
             return
-        self._error(404, "not_found", "支持 GET /health、GET /ready 与 GET /query/<query_id>")
+        self._error(404, "not_found", "支持 GET /、静态资源、GET /health、GET /ready 与 GET /query/<query_id>")
 
     def do_POST(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlsplit(self.path)
@@ -778,6 +865,10 @@ class QueryRequestHandler(BaseHTTPRequestHandler):
         if parsed.query:
             self._discard_request_body()
             self._error(400, "invalid_request", "POST 请求不接受查询参数")
+            return
+        if path in webapp.STATIC_ROUTE_PATHS:
+            self._discard_request_body()
+            self._error(405, "method_not_allowed", "静态页面与静态资源只支持 GET", {"Allow": "GET"})
             return
         if path == "/health":
             self._discard_request_body()
@@ -840,6 +931,7 @@ def create_server(
     k1: Optional[float] = None,
     b: Optional[float] = None,
     access_log: Optional[Callable[[dict], None]] = None,
+    static_root: Optional[Path] = None,
 ) -> ThreadingHTTPServer:
     """创建检索 HTTP 服务；``port=0`` 时由系统选择空闲端口。
 
@@ -849,13 +941,16 @@ def create_server(
     if service is None:
         if corpus is None:
             path = Path(corpus_path) if corpus_path is not None else default_corpus_path()
-            config.reject_private_path(path)
-            corpus = ReplayCorpus.from_reports_jsonl(path)
-        service = RetrievalService(corpus, top_k=top_k, retriever=retriever, k1=k1, b=b)
+            service = RetrievalService.from_corpus_path(
+                path, top_k=top_k, retriever=retriever, k1=k1, b=b
+            )
+        else:
+            service = RetrievalService(corpus, top_k=top_k, retriever=retriever, k1=k1, b=b)
     server = ThreadingHTTPServer((host, int(port)), QueryRequestHandler)
     server.daemon_threads = True
     server.query_service = service  # type: ignore[attr-defined]
     server.access_log = access_log  # type: ignore[attr-defined]
+    server.static_root = Path(static_root) if static_root is not None else webapp.web_root()  # type: ignore[attr-defined]
     return server
 
 
@@ -951,18 +1046,56 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _is_local_real_corpus_path(path: Path) -> bool:
+    """按数据目录/文件名识别本地 processed 真实语料，不读取其内容。"""
+    try:
+        resolved = Path(path).resolve()
+    except OSError:
+        return False
+    return resolved.name == "reports.jsonl" and resolved.parent.name == "processed"
+
+
+def classify_corpus_source(
+    corpus_path: Optional[Path],
+    corpus_sha256: Optional[str] = None,
+) -> str:
+    """对 live 语料做来源分级；只有 canonical 合成夹具哈希才视为合成。
+
+    其余文件按路径分为本地真实语料（data/processed/reports.jsonl）或自定义语料；
+    读不到文件/哈希或没有路径时返回 unknown，供 UI 与发布构建 fail closed。
+    """
+    if corpus_path is None:
+        return DATA_ORIGIN_UNKNOWN
+    path = Path(corpus_path)
+    # 本地 processed 真实语料按路径直接判定为非合成，避免为来源分级再次整文件
+    # 读取/哈希本地真实数据；即使内容碰巧与 canonical 相同也保持 fail closed。
+    if _is_local_real_corpus_path(path) and path.is_file():
+        return DATA_ORIGIN_LOCAL_REAL
+    if corpus_sha256 is None:
+        try:
+            corpus_sha256 = _file_sha256(path)
+        except OSError:
+            return DATA_ORIGIN_UNKNOWN
+    if corpus_sha256 == CANONICAL_SYNTHETIC_CORPUS_SHA256:
+        return DATA_ORIGIN_SYNTHETIC
+    return DATA_ORIGIN_CUSTOM
+
+
+def source_metadata(data_origin: Optional[str]) -> dict:
+    origin = data_origin if data_origin in DATA_ORIGINS else DATA_ORIGIN_UNKNOWN
+    synthetic = origin == DATA_ORIGIN_SYNTHETIC
+    return {
+        "data_origin": origin,
+        "synthetic": synthetic,
+        "public_demo_eligible": synthetic,
+    }
+
+
 def _detect_data_scope(corpus_sha256: Optional[str]) -> str:
     if corpus_sha256 is None:
         return "in_memory_corpus"
-    for candidate in (
-        config.PACKAGE_DIR / "resources" / "benchmarks" / "corpus.jsonl",
-        config.PROJECT_ROOT / "benchmarks" / "corpus.jsonl",
-    ):
-        try:
-            if candidate.is_file() and _file_sha256(candidate) == corpus_sha256:
-                return "synthetic_fixture"
-        except OSError:
-            continue
+    if corpus_sha256 == CANONICAL_SYNTHETIC_CORPUS_SHA256:
+        return "synthetic_fixture"
     return "local_snapshot_or_custom"
 
 

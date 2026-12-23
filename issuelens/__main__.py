@@ -279,6 +279,30 @@ def main(argv=None):
         help="关闭 stderr 访问日志（默认只记录方法/路径/状态码，不记录正文或标签）",
     )
 
+    workbench = commands.add_parser(
+        "workbench",
+        help="启动第一阶段用户工作台（本机同源 live，默认只挂载合成夹具并支持自由输入）",
+    )
+    workbench.add_argument("--host", default="127.0.0.1")
+    workbench.add_argument("--port", type=int, default=8765)
+    workbench.add_argument(
+        "--fixtures-dir",
+        type=Path,
+        default=None,
+        help="合成夹具目录（含 corpus.jsonl）；默认当前目录 benchmarks/ 或 wheel 内置夹具",
+    )
+    workbench.add_argument(
+        "--retriever",
+        choices=("stage2", "bm25"),
+        default="stage2",
+        help="检索器：stage2 为默认 qtf_char_tb_rrf_eq，bm25 为回退基线",
+    )
+    workbench.add_argument(
+        "--no-access-log",
+        action="store_true",
+        help="关闭 stderr 访问日志（默认只记录方法/固定路由模板与状态码）",
+    )
+
     bench_api = commands.add_parser(
         "bench-api",
         help="本地回环 HTTP 服务端到端 P50/P95 与吞吐可复跑测量（结果随本机环境变化）",
@@ -578,6 +602,68 @@ def main(argv=None):
                     encoding="utf-8",
                     newline="\n",
                 )
+        elif args.action == "workbench":
+            from .api import create_server
+            from .workbench import default_fixture_corpus
+
+            def _access_log(event: dict) -> None:
+                print(json.dumps(event, ensure_ascii=True, separators=(",", ":")), file=sys.stderr, flush=True)
+
+            previous_handlers = _install_sigterm_handler()
+            server = None
+            try:
+                fixtures = config.resolve_fixtures_dir(args.fixtures_dir)
+                config.reject_private_path(fixtures)
+                corpus_path = default_fixture_corpus()
+                if args.fixtures_dir is not None:
+                    corpus_path = fixtures / "corpus.jsonl"
+                    config.reject_private_path(corpus_path)
+                    if not corpus_path.is_file():
+                        raise ValueError("未找到合成夹具语料（--fixtures-dir 应包含 corpus.jsonl）")
+                server = create_server(
+                    corpus_path=corpus_path,
+                    host=args.host,
+                    port=args.port,
+                    retriever=args.retriever,
+                    access_log=None if args.no_access_log else _access_log,
+                )
+                host, port = server.server_address[:2]
+                source_meta = server.query_service.source_metadata()
+                synthetic = source_meta["synthetic"]
+                print(json.dumps({
+                    "status": "serving",
+                    "service": "issuelens-query",
+                    "mode": "workbench",
+                    "fixtures_only": synthetic,
+                    **source_meta,
+                    "host": host,
+                    "port": port,
+                    "reports": server.query_service.reports,
+                    "retriever": server.query_service.retriever,
+                    "retrieval_version": server.query_service.retrieval_version,
+                    "retrieval_sha256": server.query_service.retrieval_sha256,
+                    "retrieval_config": server.query_service.retrieval_metadata(),
+                    "endpoints": [
+                        "GET /",
+                        "GET /<static assets>",
+                        "GET /health",
+                        "GET /ready",
+                        "POST /search",
+                    ],
+                    "warning": (
+                        "仅挂载 canonical 合成夹具的本机工作台；无鉴权、无 TLS；请只绑定回环地址；复核仅页内、不保存、不导出"
+                        if synthetic
+                        else "挂载非 canonical 自定义语料的本机工作台（非公开演示）；无鉴权、无 TLS；请只绑定回环地址；复核仅页内、不保存、不导出"
+                    ),
+                }, ensure_ascii=True), flush=True)
+                server.serve_forever()
+            except (_TerminationRequested, KeyboardInterrupt):
+                pass
+            finally:
+                if server is not None:
+                    server.server_close()
+                _restore_signal_handlers(previous_handlers)
+            return 0
         elif args.action == "serve":
             from .api import create_server
 
@@ -597,9 +683,11 @@ def main(argv=None):
                     access_log=None if args.no_access_log else _access_log,
                 )
                 host, port = server.server_address[:2]
+                source_meta = server.query_service.source_metadata()
                 print(json.dumps({
                     "status": "serving",
                     "service": "issuelens-query",
+                    **source_meta,
                     "host": host,
                     "port": port,
                     "reports": server.query_service.reports,

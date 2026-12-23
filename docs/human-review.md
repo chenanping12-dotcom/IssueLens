@@ -1,7 +1,9 @@
 # IssueLens 人工复核与可信评测闭环（第一阶段）
 
 本阶段只补齐“人工复核数据契约 → 导入校验 → 只读离线评估”的闭环，不训练排序模型、
-不实现复核 UI、不改动 Docker/CI，也不重新选择或调参检索器。默认检索器保持为
+不实现复核 UI、不改动 Docker/CI，也不重新选择或调参检索器（注：后续第一阶段工作台
+另行增加了页内匿名、不持久化、不导出的复核交互，见
+[第一阶段用户工作台](user-workbench.md)，本文件仍记录离线契约与评估工具）。默认检索器保持为
 `qtf_char_tb_rrf_eq`（`candidate_sha256`
 `ea72b7a4524a5949325ca8e48033a3b89216be963fc45fea9f7f3a632c953538`），
 其身份通过 `retrieval_sha256` 绑定到 `issuelens/retrieval.py`、`replay.py`、

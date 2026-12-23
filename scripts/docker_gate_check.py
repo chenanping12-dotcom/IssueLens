@@ -67,11 +67,13 @@ SENSITIVE_LOG_MARKERS = (
     "PRIVATE KEY",
 )
 ALLOWED_LOG_PATHS = {
+    "/",
     "/health",
     "/ready",
     "/search",
     "/query",
     "/query/<query_id>",
+    "<static>",
     "<unknown>",
 }
 # method/path/status 全部采用固定白名单；诊断消息不得回显原始值。

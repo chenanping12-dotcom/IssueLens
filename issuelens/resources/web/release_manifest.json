@@ -1,0 +1,68 @@
+{
+  "schema": "issuelens-static-release/v1",
+  "synthetic_only": true,
+  "data_origin": "synthetic_fixture",
+  "public_data_policy": "synthetic_fixture_only",
+  "product_schema": "issuelens-product-result/v1",
+  "bundle": {
+    "path": "data/demo_bundle.json",
+    "sha256": "821a9bac85f36ba5b32610451696eb26cc01e2b765cb36154a7e031da661d440",
+    "schema": "issuelens-demo-bundle/v1",
+    "synthetic": true,
+    "data_origin": "synthetic_fixture",
+    "corpus_sha256": "19eff4be8473d4c7665472fd33ef71209d00b5918af5106f5aea2493649384d4",
+    "retrieval_sha256": "bc56d8fd5fe0f488e0f9f28aaa5c73e1d4b9a7d43dab61a15f49611aa6d5f583",
+    "candidate_sha256": "ea72b7a4524a5949325ca8e48033a3b89216be963fc45fea9f7f3a632c953538",
+    "case_count": 5
+  },
+  "files": [
+    {
+      "path": "index.html",
+      "sha256": "e775db171debb3e77f46b6094b93424b127ea811f6d362c61983f07738a21a75",
+      "bytes": 7807,
+      "kind": "ui_asset"
+    },
+    {
+      "path": "styles.css",
+      "sha256": "fbefe771a70f4b1f370851430587817a483d29296ba53dcec1d269701520dbb8",
+      "bytes": 9252,
+      "kind": "ui_asset"
+    },
+    {
+      "path": "app.js",
+      "sha256": "bf101b1f18ea6d86b412462170d1bf161637e161305fa3efc3595a8ca90229d2",
+      "bytes": 32578,
+      "kind": "ui_asset"
+    },
+    {
+      "path": "lib/sha256.js",
+      "sha256": "efe1804110452df94e14a6c0c23a0944da6fbca74071dc4bab1db43af739bc4d",
+      "bytes": 3454,
+      "kind": "ui_asset"
+    },
+    {
+      "path": "lib/contract.js",
+      "sha256": "e130ce9e672683e0b80be37e9c75174073fbd78a0e7296b37e967e25f9e89182",
+      "bytes": 17370,
+      "kind": "ui_asset"
+    },
+    {
+      "path": "lib/static-source.js",
+      "sha256": "5dbfcfdc9c28ad6fe39871373d134aeaf93613fe091d436c208332fdbb581ec6",
+      "bytes": 8473,
+      "kind": "ui_asset"
+    },
+    {
+      "path": "lib/live-source.js",
+      "sha256": "2ba4e520defee87d7a8c2f834cee693345e8ad21ecc6abff215b9f878e3a8787",
+      "bytes": 5710,
+      "kind": "ui_asset"
+    },
+    {
+      "path": "data/demo_bundle.json",
+      "sha256": "821a9bac85f36ba5b32610451696eb26cc01e2b765cb36154a7e031da661d440",
+      "bytes": 10123,
+      "kind": "synthetic_demo_bundle"
+    }
+  ]
+}

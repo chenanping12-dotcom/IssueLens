@@ -1,0 +1,269 @@
+{
+  "schema": "issuelens-demo-bundle/v1",
+  "synthetic": true,
+  "data_origin": "synthetic_fixture",
+  "release_intent": "github-pages-static-synthetic-replay",
+  "product_schema": "issuelens-product-result/v1",
+  "generated_by": "issuelens.workbench (synthetic fixture retrieval)",
+  "fixture_corpus": "synthetic fixture corpus.jsonl",
+  "corpus_sha256": "19eff4be8473d4c7665472fd33ef71209d00b5918af5106f5aea2493649384d4",
+  "retrieval": {
+    "retriever": "qtf_char_tb_rrf_eq",
+    "retrieval_version": "issuelens-stage2-qtf_char_tb_rrf_eq/v1",
+    "retrieval_sha256": "bc56d8fd5fe0f488e0f9f28aaa5c73e1d4b9a7d43dab61a15f49611aa6d5f583",
+    "candidate_sha256": "ea72b7a4524a5949325ca8e48033a3b89216be963fc45fea9f7f3a632c953538"
+  },
+  "live_defaults": {
+    "cutoff": "2021-07-01T00:00:00Z",
+    "top_k": 3,
+    "include_evidence": true
+  },
+  "cases": [
+    {
+      "id": "error-code-match",
+      "label": "错误码匹配",
+      "description": "标题或描述中的错误码在历史工单里再次出现，可直接逐字核对。",
+      "read_only": true,
+      "request": {
+        "title": "Proxy failure with ERR_PROXY_114",
+        "body": "Requests fail with ERR_PROXY_114 when rule R-114 is enabled.",
+        "cutoff": "2021-03-01T00:00:00Z",
+        "top_k": 3,
+        "include_evidence": true
+      },
+      "response": {
+        "status": "ok",
+        "low_confidence": false,
+        "empty_reason": null,
+        "retriever": "qtf_char_tb_rrf_eq",
+        "retrieval_version": "issuelens-stage2-qtf_char_tb_rrf_eq/v1",
+        "retrieval_sha256": "bc56d8fd5fe0f488e0f9f28aaa5c73e1d4b9a7d43dab61a15f49611aa6d5f583",
+        "candidate_sha256": "ea72b7a4524a5949325ca8e48033a3b89216be963fc45fea9f7f3a632c953538",
+        "cutoff_utc": "2021-03-01T00:00:00Z",
+        "candidate_count": 19,
+        "top_k": 3,
+        "results": [
+          {
+            "rank": 1,
+            "id": "900003",
+            "score": 0.032787,
+            "evidence": {
+              "title": "Proxy rule R-114 blocks local traffic",
+              "snippet": "Policy rule R-114 sends localhost requests to the proxy and fails with error ERR_PROXY_114."
+            }
+          },
+          {
+            "rank": 2,
+            "id": "900014",
+            "score": 0.032258,
+            "evidence": {
+              "title": "Proxy settings ignored for localhost",
+              "snippet": "Requests to localhost bypass the proxy when rule R-999 is disabled."
+            }
+          },
+          {
+            "rank": 3,
+            "id": "900007",
+            "score": 0.031498,
+            "evidence": {
+              "title": "Policy rule R-1140 misses subdomains",
+              "snippet": "Rule R-1140 does not match subdomain requests and ignores the localhost bypass."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "paraphrase",
+      "label": "同义改写",
+      "description": "换一种说法描述同一现象，仍能在历史工单中找到措辞不同的相似记录。",
+      "read_only": true,
+      "request": {
+        "title": "Bookmarks pinned favorites gone after reopening browser",
+        "body": "The pinned tab bar is empty and favorites vanish after restart; session restore no longer keeps them.",
+        "cutoff": "2021-02-01T00:00:00Z",
+        "top_k": 3,
+        "include_evidence": true
+      },
+      "response": {
+        "status": "ok",
+        "low_confidence": false,
+        "empty_reason": null,
+        "retriever": "qtf_char_tb_rrf_eq",
+        "retrieval_version": "issuelens-stage2-qtf_char_tb_rrf_eq/v1",
+        "retrieval_sha256": "bc56d8fd5fe0f488e0f9f28aaa5c73e1d4b9a7d43dab61a15f49611aa6d5f583",
+        "candidate_sha256": "ea72b7a4524a5949325ca8e48033a3b89216be963fc45fea9f7f3a632c953538",
+        "cutoff_utc": "2021-02-01T00:00:00Z",
+        "candidate_count": 16,
+        "top_k": 3,
+        "results": [
+          {
+            "rank": 1,
+            "id": "900002",
+            "score": 0.032787,
+            "evidence": {
+              "title": "Pinned tabs vanish after restart",
+              "snippet": "All pinned tabs are lost when the browser is restarted. Session restore ignores pinned tabs."
+            }
+          },
+          {
+            "rank": 2,
+            "id": "900009",
+            "score": 0.032258,
+            "evidence": {
+              "title": "Tabs disappear when closing window",
+              "snippet": "Pinned tab groups disappear after closing the window and reopening the browser."
+            }
+          },
+          {
+            "rank": 3,
+            "id": "900006",
+            "score": 0.031746,
+            "evidence": {
+              "title": "Login session lost after update",
+              "snippet": "Users are signed out when the browser restarts after an update. Session cookies are not restored."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "time-cutoff",
+      "label": "时间截止（排除自身、同刻与未来）",
+      "description": "同一时刻、稍后提交或与查询文本相同的工单都不会出现在结果里。",
+      "read_only": true,
+      "request": {
+        "title": "Pinned tabs lost after restart",
+        "body": "Pinned tabs are lost when the browser restarts.",
+        "cutoff": "2021-05-01T00:00:00Z",
+        "top_k": 3,
+        "include_evidence": true
+      },
+      "response": {
+        "status": "ok",
+        "low_confidence": false,
+        "empty_reason": null,
+        "retriever": "qtf_char_tb_rrf_eq",
+        "retrieval_version": "issuelens-stage2-qtf_char_tb_rrf_eq/v1",
+        "retrieval_sha256": "bc56d8fd5fe0f488e0f9f28aaa5c73e1d4b9a7d43dab61a15f49611aa6d5f583",
+        "candidate_sha256": "ea72b7a4524a5949325ca8e48033a3b89216be963fc45fea9f7f3a632c953538",
+        "cutoff_utc": "2021-05-01T00:00:00Z",
+        "candidate_count": 24,
+        "top_k": 3,
+        "results": [
+          {
+            "rank": 1,
+            "id": "900002",
+            "score": 0.032787,
+            "evidence": {
+              "title": "Pinned tabs vanish after restart",
+              "snippet": "All pinned tabs are lost when the browser is restarted. Session restore ignores pinned tabs."
+            }
+          },
+          {
+            "rank": 2,
+            "id": "900107",
+            "score": 0.032258,
+            "evidence": {
+              "title": "Pinned tabs vanish and audio stops after tab switch",
+              "snippet": "Pinned tabs are lost after restart. Audio playback also stops after switching tabs and freezes."
+            }
+          },
+          {
+            "rank": 3,
+            "id": "900101",
+            "score": 0.031746,
+            "evidence": {
+              "title": "Bookmarks pinned favorites gone after reopening browser",
+              "snippet": "The pinned tab bar is empty and favorites vanish after restart; session restore no longer keeps them."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "low-confidence",
+      "label": "低置信",
+      "description": "查询只包含常见虚词、没有明确匹配线索时，提示证据不足并保持未知判定。",
+      "read_only": true,
+      "request": {
+        "title": "the and of",
+        "body": "",
+        "cutoff": "2021-07-01T00:00:00Z",
+        "top_k": 3,
+        "include_evidence": true
+      },
+      "response": {
+        "status": "low_confidence",
+        "low_confidence": true,
+        "empty_reason": null,
+        "retriever": "qtf_char_tb_rrf_eq",
+        "retrieval_version": "issuelens-stage2-qtf_char_tb_rrf_eq/v1",
+        "retrieval_sha256": "bc56d8fd5fe0f488e0f9f28aaa5c73e1d4b9a7d43dab61a15f49611aa6d5f583",
+        "candidate_sha256": "ea72b7a4524a5949325ca8e48033a3b89216be963fc45fea9f7f3a632c953538",
+        "cutoff_utc": "2021-07-01T00:00:00Z",
+        "candidate_count": 32,
+        "top_k": 3,
+        "results": [
+          {
+            "rank": 1,
+            "id": "900009",
+            "score": 0.016393,
+            "evidence": {
+              "title": "Tabs disappear when closing window",
+              "snippet": "Pinned tab groups disappear after closing the window and reopening the browser."
+            }
+          },
+          {
+            "rank": 2,
+            "id": "900015",
+            "score": 0.016129,
+            "evidence": {
+              "title": "Password change logs out account",
+              "snippet": "After a password change the account is signed out and login fails until restart."
+            }
+          },
+          {
+            "rank": 3,
+            "id": "900007",
+            "score": 0.015873,
+            "evidence": {
+              "title": "Policy rule R-1140 misses subdomains",
+              "snippet": "Rule R-1140 does not match subdomain requests and ignores the localhost bypass."
+            }
+          }
+        ]
+      },
+      "display_request": {
+        "title": "演示工单：信息不足的模糊描述",
+        "body": "这条合成演示输入只包含常见虚词，没有具体现象或可核对线索，用于展示证据不足时的未知判定。"
+      }
+    },
+    {
+      "id": "no-history",
+      "label": "无历史结果",
+      "description": "参考时间早于所有历史工单时没有可比较对象，只能给出未知结论。",
+      "read_only": true,
+      "request": {
+        "title": "No history yet",
+        "body": "This report has no older visible records in the fixture.",
+        "cutoff": "2020-01-01T00:00:00Z",
+        "top_k": 3,
+        "include_evidence": true
+      },
+      "response": {
+        "status": "empty",
+        "low_confidence": false,
+        "empty_reason": "no_candidates_before_cutoff",
+        "retriever": "qtf_char_tb_rrf_eq",
+        "retrieval_version": "issuelens-stage2-qtf_char_tb_rrf_eq/v1",
+        "retrieval_sha256": "bc56d8fd5fe0f488e0f9f28aaa5c73e1d4b9a7d43dab61a15f49611aa6d5f583",
+        "candidate_sha256": "ea72b7a4524a5949325ca8e48033a3b89216be963fc45fea9f7f3a632c953538",
+        "cutoff_utc": "2020-01-01T00:00:00Z",
+        "candidate_count": 0,
+        "top_k": 3,
+        "results": []
+      }
+    }
+  ]
+}

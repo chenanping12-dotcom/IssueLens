@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="IssueLens 工单查重工作台：按参考时间查找历史工单并人工复核，明确标注数据来源与展示边界。">
+  <title>IssueLens · 工单查重工作台</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header">
+    <div class="wrap">
+      <p class="brand">IssueLens</p>
+      <h1>工单查重工作台</h1>
+      <p class="tagline">输入工单标题与描述，按参考时间查找此前相似的历史工单，并由你人工确认判定。</p>
+      <p id="runtime-badge" class="runtime-badge">正在准备演示模式…</p>
+    </div>
+  </header>
+
+  <main id="main" class="wrap" tabindex="-1">
+    <div id="global-loading" class="notice" role="status">正在加载演示数据…</div>
+    <div id="global-error" class="notice notice-error" role="alert" hidden></div>
+
+    <section id="live-panel" class="panel" aria-labelledby="live-heading" hidden>
+      <h2 id="live-heading">查找相似工单</h2>
+      <p class="hint">输入内容只在当前页面发往本机检索服务，不会保存；当前数据来源与展示边界见页首标识及“关于本页”。</p>
+      <form id="search-form" novalidate>
+        <div class="field">
+          <label for="query-title">标题 <span class="required">（必填）</span></label>
+          <input id="query-title" name="title" type="text" maxlength="512" required autocomplete="off" aria-describedby="title-help">
+          <p id="title-help" class="hint">用一句话概括故障现象，最多 512 个字符。</p>
+        </div>
+        <div class="field">
+          <label for="query-description">描述</label>
+          <textarea id="query-description" name="description" rows="4" maxlength="8192" aria-describedby="description-help"></textarea>
+          <p id="description-help" class="hint">补充现象、错误码或复现步骤，最多 8192 个字符。</p>
+        </div>
+        <details id="time-details" class="details-inline">
+          <summary>时间范围（可选）</summary>
+          <div class="field">
+            <label for="query-cutoff">参考截止时间（UTC）</label>
+            <input id="query-cutoff" name="cutoff" type="text" value="2021-07-01T00:00:00Z" autocomplete="off" spellcheck="false" aria-describedby="cutoff-help">
+            <p id="cutoff-help" class="hint">只检索该时刻严格之前的工单；同一时刻及之后提交的工单不会出现。格式示例：2021-07-01T00:00:00Z。</p>
+          </div>
+        </details>
+        <p id="form-error" class="form-error" role="alert" hidden></p>
+        <div class="actions">
+          <button type="submit" id="search-submit">查找相似工单</button>
+          <button type="button" id="live-reset" class="secondary">清空</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="static-panel" class="panel" aria-labelledby="static-heading" hidden>
+      <h2 id="static-heading">固定示例（只读）</h2>
+      <p class="hint">静态演示仅提供固定 5 个合成场景，不能自由输入；每个结果都由同一份合成夹具的实际检索输出生成。</p>
+      <nav id="case-picker" class="case-picker" aria-label="固定示例场景"></nav>
+      <div id="static-query" class="query-card"></div>
+    </section>
+
+    <section id="results-region" class="panel results" aria-labelledby="results-heading" aria-busy="false">
+      <h2 id="results-heading" tabindex="-1">检索结果</h2>
+      <div id="status-announcer" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+      <p id="empty-prompt" class="empty-prompt">输入标题和描述后开始查找，或从固定示例查看合成回放。</p>
+      <div id="result-summary" class="summary" hidden></div>
+      <div id="matches" class="matches"></div>
+      <div id="review-panel" class="review" hidden>
+        <h3 id="review-heading">本轮复核（仅此页面）</h3>
+        <p class="hint">默认不预选；请对照可见标题、描述与匹配线索逐条选择。匿名、不保存、不导出；刷新或切换示例后清空。</p>
+        <div class="actions">
+          <button type="button" id="complete-review" disabled>完成本轮复核</button>
+        </div>
+        <p id="review-summary" class="hint">尚未做出复核选择。</p>
+        <div id="review-confirmation" class="notice" hidden></div>
+      </div>
+      <div id="next-steps" class="next-steps" hidden>
+        <h3>下一步</h3>
+        <div id="next-step-actions" class="actions"></div>
+      </div>
+    </section>
+
+    <details id="about" class="panel about">
+      <summary>关于本页：数据来源、工程机制与聚合评测边界</summary>
+      <div class="about-body">
+        <h2>数据来源与边界</h2>
+        <p id="source-description">正在识别当前数据来源与展示边界…</p>
+        <p>只有通过发布清单与 canonical 合成夹具哈希校验的固定静态回放才显示合成演示标识；本机 live 模式会区分 canonical 合成夹具、本地真实语料、自定义语料与未知来源，后三者不显示合成标识，也不能用于生成公开静态示例包。静态回放与 live 模式共用同一套产品结果契约和状态展示。</p>
+
+        <h2>复核与隐私</h2>
+        <p>页内复核是匿名的，仅保存在当前页面内存中，不写入浏览器存储、不发送到任何服务、不提供导出；刷新或切换示例后清空。</p>
+
+        <h2>工程机制</h2>
+        <p>检索只读取清洗后的标题与描述，按参考截止时间严格截断历史，只返回该时刻之前的工单；排序采用词项与字符片段匹配的等权融合，不把原始分数、拆解、候选规模、哈希或底层计算细节展示给普通用户。低置信与无结果不会自动给出重复、相似或无关结论。结果契约位于前端 adapter 之后，为未来接入统一版本 API 或云端 API 预留边界；当前版本不包含账号、云端存储、上传、导出或真实数据接入，未来云部署所需的鉴权、脱敏与审计不在本阶段范围内。</p>
+
+        <h2>聚合评测的两种边界</h2>
+        <p>合成夹具门禁只验证接口契约、时间可见性和回归拦截，不代表真实检索质量。真实分区（validation、train）的离线聚合指标来自本地开发快照，不随静态站点发布，也不在普通用户界面展示；留出集（holdout）曾参与旧阈值标定，不用于候选选择或对外质量结论。</p>
+
+        <h2>如何理解判定</h2>
+        <p>“未知”表示证据不足或没有可核对线索，不等于“无关”。常见泛词（例如“错误”“失败”“问题”）或单个通用词的偶然重合，只表示字面接近，不构成重复证据；“证据充分”也只代表存在可供核对的可见线索。请根据可见标题与描述人工核对重复、相似、无关或未知；低置信与空结果默认保持未知，并给出可执行的下一步。</p>
+      </div>
+    </details>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>IssueLens 第一阶段用户工作台 · 仅用于交互与契约验证，数据来源与边界见页首标识。</p>
+    </div>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

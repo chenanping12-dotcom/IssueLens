@@ -121,11 +121,31 @@ validation 与 train rolling window**，没有运行、读取或调节 holdout�
 
 | 路由 | 说明 |
 | --- | --- |
-| `GET /health` | liveness：进程可响应即 200，返回 `status/service/version/reports/retriever/retrieval_version/retrieval_config`，不读工单文本 |
-| `GET /ready` | readiness：语料非空且索引文档数等于语料条数时 200 `ready`，否则 503 `not_ready`（例如空语料），同样附带 `retrieval_config` |
+| `GET /` | 第一阶段用户工作台首页（`?mode=static|live` 可显式覆盖模式；其他查询参数 400） |
+| `GET /styles.css`、`GET /app.js`、`GET /lib/*.js`、`GET /data/demo_bundle.json`、`GET /release_manifest.json` | 固定白名单静态工作台资源；仅 GET、无参数，不按请求路径拼接读取文件 |
+| `GET /health` | liveness：进程可响应即 200，返回 `status/service/version/reports/retriever/retrieval_version/retrieval_config` 与来源分级 `data_origin/synthetic/public_demo_eligible`，不读工单文本 |
+| `GET /ready` | readiness：语料非空且索引文档数等于语料条数时 200 `ready`，否则 503 `not_ready`（例如空语料），同样附带 `retrieval_config` 与来源分级字段 |
 | `GET /query/<query_id>?top_k=10&text=1` | 保留的 query_id 回放 API |
 | `POST /query` | JSON `{"query_id": "...", "top_k": 10, "include_text": true}`，字段严格白名单 |
 | `POST /search` | 新工单 triage 检索，见上节 |
+
+静态工作台与 `serve` 的既有 API 共用同一服务，`POST` 静态路由返回 405。
+`workbench` 子命令默认挂载 canonical 合成夹具，用于打开本机同源 live 工作台；显式
+`--fixtures-dir` 自定义语料仍可服务本机检索，但 `/health`、`/ready` 与启动横幅会标记
+`data_origin=custom_corpus`、`synthetic=false`、`public_demo_eligible=false`，UI 不显示
+合成标识。只有语料字节哈希等于固定 canonical 合成夹具 SHA-256 才标记
+`synthetic_fixture`；本地真实语料（`data/processed/reports.jsonl`）标记为
+`local_real`；无路径/内存语料或未知/矛盾来源继承 fail closed 为 `unknown/false/false`。
+普通用户界面经前端 adapter 只展示产品结果契约，不渲染原始分数/哈希/候选池/真实编号。
+当前界面与静态发布均无账号、云端存储、上传或导出能力，未来云部署需另行设计鉴权、
+脱敏与审计。静态 GitHub Pages 回放只使用 `scripts/build_demo_site.py` 用真实
+`RetrievalService` 生成的合成 bundle 与白名单清单，且构建与浏览器都强制核验 canonical
+合成夹具哈希与来源字段，自定义/真实语料不能生成或通过公开静态包（详见
+[第一阶段用户工作台](user-workbench.md)）。本机/自托管
+HTTP 服务的静态响应会发送含 `frame-ancestors 'none'` 的 CSP 与 `X-Frame-Options: DENY`；
+GitHub Pages 不提供自定义响应头，因此 Pages 站点没有 `frame-ancestors` 响应头，且
+meta CSP 中的 `frame-ancestors` 按规范会被忽略（已从 meta 移除）。未来自托管部署需按
+`TODO(server-header)` 在服务器/反向代理层配置该响应头。
 
 `/query` 响应在原有 `query_id/created_utc/candidate_count/total_reports/top_k/results`
 基础上附加 `retriever/retrieval_version/retrieval_sha256/candidate_sha256`；保留
@@ -134,7 +154,9 @@ validation 与 train rolling window**，没有运行、读取或调节 holdout�
 `/health` 与 `/ready` 的 `retrieval_config` 包含
 `name/version/sha256/candidate_sha256/runtime_hash_schema/dependencies/family/params/low_confidence_threshold/low_confidence_threshold_spec` 及
 选型证据边界 `evidence_splits=["validation","train"]`、`holdout_used=false`；
-`serve` 启动横幅同样输出 `retrieval_version/retrieval_sha256/retrieval_config`，容器
+另外返回 `data_origin`、`synthetic`、`public_demo_eligible` 供本地 UI 来源分级，
+`serve` 启动横幅同样输出 `retrieval_version/retrieval_sha256/retrieval_config` 与来源
+分级字段，容器
 `Dockerfile` 用 OCI/自定义 LABEL 写入同一默认检索器名称、版本、运行时哈希与候选哈希，
 作为构建元数据。
 
@@ -144,8 +166,9 @@ validation 与 train rolling window**，没有运行、读取或调节 holdout�
   只能在本机回环或隔离的受信环境使用，不要发布到公网或不可信网络。
 - `serve` 默认向 stderr 输出 JSON 行访问日志，字段只有
   `event/method/path/status`；不记录请求标题、正文、query 参数或标签。
-  `path` 只写固定路由模板（`/health`、`/ready`、`/search`、`/query`、
-  `/query/<query_id>` 或 `<unknown>`），回放 ID 不会进入日志。`--no-access-log` 可关闭。
+  `path` 只写固定路由模板（`/`、`<static>`、`/health`、`/ready`、`/search`、`/query`、
+  `/query/<query_id>` 或 `<unknown>`），回放 ID、静态查询串与未知路径原文不会进入日志。
+  `--no-access-log` 可关闭。
   请求日志与响应都不包含 `direct_target_ids/related_ids/leaks`。
 - `/search` 响应不披露全库总数 `total_reports`；`/health` 与保留的 `/query` 回放仍按
   运维/兼容契约返回语料条数，若部署方认为该计数敏感，应限制本机访问或加前置代理。

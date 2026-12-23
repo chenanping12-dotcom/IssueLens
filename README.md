@@ -17,8 +17,10 @@ Linux CI 真实 Docker 构建/运行门禁（workflow、资源限制、日志脱
 [人工复核与可信评测闭环](docs/human-review.md) 定义脱敏复核 JSONL schema、导入校验、
 合成契约夹具与只读离线评估指标；
 [错误分析与运维证据](docs/error-analysis.md) 记录统一低置信阈值（`0.02`）、离线
-`error-analysis` 分层结果、刷新后的 API 运维基准元数据与路径防护合并说明。
-当前默认检索器是 Stage 2 验证过的 `qtf_char_tb_rrf_eq`（BM25F + 标题/正文字符 n-gram
+`error-analysis` 分层结果、刷新后的 API 运维基准元数据与路径防护合并说明；
+[第一阶段用户工作台](docs/user-workbench.md) 记录零依赖静态合成回放（GitHub Pages）
+与同源 live `POST /search` 双模式、产品结果契约、5 个固定场景、页内匿名复核、live
+来源分级与 fail-closed、canonical 合成夹具哈希门禁和静态发布清单边界。当前默认检索器是 Stage 2 验证过的 `qtf_char_tb_rrf_eq`（BM25F + 标题/正文字符 n-gram
 TF-IDF 等权 RRF），可用 `--retriever bm25` 回退到 Stage 1 BM25；尚未训练排序或向量模型。
 默认检索器身份、validation 冻结结论（macro Recall@20 `0.5707` 对 BM25 `0.4268`）与
 已受历史污染的 holdout 隔离状态均未改变；人工复核夹具为合成契约数据，不是真实标注。
@@ -47,8 +49,13 @@ py -m scripts.check_retrieval        # 编译、完整测试、合成门禁自�
 py -m issuelens query 1608435 --top-k 5 # 对处理后的语料执行一次时间回放检索
 py -m issuelens search --title "Pinned tabs lost after restart" --cutoff 2024-01-01T00:00:00Z --top-k 5 --include-evidence
 py -m issuelens serve --host 127.0.0.1 --port 8765   # 本地只读回放 + 新工单 triage 检索 API
+py -m issuelens workbench --host 127.0.0.1 --port 8765  # 第一阶段用户工作台（默认只挂合成夹具，打开 http://127.0.0.1:8765/）
+py -m scripts.build_demo_site          # 用当前 RetrievalService 重新生成合成回放 bundle 与静态发布清单
+py -m scripts.build_demo_site --check  # 校验已提交 bundle 与 live 检索逐字段一致
+py -m scripts.build_demo_site --output-dir dist/pages  # 生成仅含白名单合成资源的 Pages 产物
 py -m issuelens bench-api --mode search --requests 200 --warmup 20 --concurrency 1 --top-k 5
 py -m unittest tests.test_api -v       # 独立 API 测试（新工单 /search、错误码、并发、日志、元数据）
+py -m unittest tests.test_workbench -v # 工作台：bundle 逐字段相等、敏感文件排除、HTTP 错误、无障碍标记、兼容性
 py -m unittest tests.test_install_smoke -v  # 干净源码 build wheel、全新 venv 安装、已安装 gate/serve 冒烟
 py -m unittest discover -s tests -v    # 没有原始文件时仍可运行合成测试
 py -m scripts.verify_stage1            # 重建后，按默认策略逐个复核查询与候选
@@ -82,15 +89,42 @@ py -m scripts.verify_stage1            # 重建后，按默认策略逐个复核
 - `query` 默认读取 `data/processed/reports.jsonl`，输出严格时间可见的排序 JSON；`--no-text`
   只返回 `rank/id/score`；`search` 对新工单 `title/body` 与必填 UTC `cutoff` 执行一次
   严格早于截止时刻的检索。`serve` 默认绑定 `127.0.0.1:8765`，提供 `GET /health`、
-  `GET /ready`、`GET /query/<query_id>`、`POST /query` 与 `POST /search`，不读取也不返回
+  `GET /ready`、`GET /query/<query_id>`、`POST /query` 与 `POST /search`，并新增
+  `GET /` 与白名单静态工作台资源，不读取也不返回
   任何标签字段；默认 `stage2` 检索器可用 `--retriever bm25` 回退。`bench-api` 在本地
   回环测量 P50/P95/吞吐与进程内存并记录环境，不预设硬件数字。`/health`、`/ready` 与
   `serve` 启动横幅通过 `retrieval_version/retrieval_sha256/candidate_sha256/retrieval_config`
   暴露检索配置版本：`retrieval_sha256` 绑定候选身份与 tokenizer/回放依赖源码哈希，
   `candidate_sha256` 是冻结候选身份；`Dockerfile` 以 LABEL 写入同一构建元数据。
+  `/health`、`/ready` 与启动横幅还返回 `data_origin/synthetic/public_demo_eligible`：
+  只有语料字节哈希等于固定 canonical 合成夹具 SHA-256 才标记为
+  `synthetic_fixture`；本地真实语料与自定义语料标记为非合成，未知/矛盾来源继承
+  fail closed 为非合成。
   `POST /search` 不返回 `total_reports`，访问日志只记录固定路由模板，超微秒进度的
   `cutoff`、重复 JSON 键与未知查询参数均返回 400。请求示例与限制见
   [triage API 与本地部署](docs/triage-api.md)。
+- `workbench` 默认绑定 `127.0.0.1:8765`，是第一阶段用户工作台：普通界面只显示标题/
+  描述、相似工单与可由可见文本核对的简短线索、证据充分/不足、重复/相似/无关/未知
+  判定和下一步；工程机制与聚合评测放在默认折叠的 About。默认挂载 canonical 合成夹具，
+  不读取 `data/processed`、`data/private`、qrels 或真实报告；live UI 按 `/health` 与
+  `/ready` 的来源分级显示标识，自定义语料/本地真实数据/未知来源不显示合成标识；
+  同源 live 调用 `POST /search`，失败时（未就绪/中断/超时/400/413 等）明确报错且绝不
+  静默回放静态成功。非回环来源的 `/health` 探测与 live 请求共用覆盖响应头、响应体流
+  全生命周期的超时，头到后 body 挂住也会结束 loading、给出明确超时提示并可重试。
+  静态回放由 `scripts.build_demo_site` 用真实 `RetrievalService` 生成
+  `data/demo_bundle.json` + `release_manifest.json` 并由浏览器校验 SHA-256；构建与
+  浏览器都只接受字节哈希等于 canonical 合成夹具 SHA-256 的数据，自定义/真实语料
+  即使重算清单哈希也会被拒绝；5 个固定场景（错误码、同义改写、时间截止、低置信
+  中性演示文案、无历史）见[第一阶段用户工作台](docs/user-workbench.md)。重新检索会
+  立即清理旧候选/复核并显示加载状态，live 首次焦点位于标题输入框，复核默认不选且仅对
+  `ok` 候选启用，复核确认由当前状态推导、改判/清空/切换示例会原子重置；empty/
+  low-confidence 保持未知且不显示重复 CTA，低置信普通界面只显示中性演示文案而不显示
+  原 stopword 查询或内部 ID/词表；静态完整性失败会持久显示全局错误并隐藏不可信示例；
+  当前无账号/云端存储/上传/导出能力。GitHub Pages 由
+  `.github/workflows/pages.yml` 仅发布白名单合成资源到 `dist/pages`；页内复核匿名、
+  不保存、不导出。GitHub Pages 不提供自定义响应 CSP 头，因此 Pages 站点不提供
+  `frame-ancestors`/`X-Frame-Options`，meta CSP 中也不写会被规范忽略的
+  `frame-ancestors`；防嵌入边界与自托管 `TODO(server-header)` 见用户工作台文档。
 
 ## 目录与隔离边界
 
@@ -106,16 +140,22 @@ py -m scripts.verify_stage1            # 重建后，按默认策略逐个复核
 | `benchmarks/` | 随仓库提交的合成基准语料、五类用例、门禁策略与合成人工复核夹具（不含真实工单文本） |
 | `benchmarks/human_review_fixture.jsonl` | 仅用于人工复核契约演示的合成 6 场景夹具，不是真实人工标注 |
 | `issuelens/resources/benchmarks/` | wheel 内打包的同一组合成夹具副本（含复核夹具），供安装版 `gate`/`review-eval` 等离线使用 |
+| `issuelens/resources/web/` | 零依赖工作台前端资源与 hash-bound 合成回放数据/清单（仅此白名单发布 Pages） |
+| `issuelens/webapp.py` / `issuelens/workbench.py` | 静态资源白名单/路由映射、合成 bundle 生成与逐字段校验、发布清单与发布目录构建 |
+| `scripts/build_demo_site.py` | 用真实 `RetrievalService` 生成/校验 demo bundle 与静态清单，或输出 Pages 目录 |
+| `.github/workflows/pages.yml` | 运行工作台测试并仅把白名单合成资源部署到 GitHub Pages |
 | `tests/fixtures/stage2_evidence.json` | Phase B 报告的小型脱敏证据夹具，避免测试依赖被忽略的 `reports/` |
 | `issuelens/retrieval.py` | 时间感知 BM25 基线：只用 `id/title/body`，统计量按可见前缀截断 |
 | `issuelens/benchmark.py` | 基准执行、报告哈希、真实快照分区聚合评测与数据身份绑定 |
 | `issuelens/gate.py` | 发布门禁：报告夹具/真实快照重跑核验、阈值、访问边界与回退探针 |
 | `issuelens/review.py` | 人工复核 schema/导入校验、cutoff 与可见性核对、只读离线评估与结果哈希 |
-| `issuelens/api.py` | 回放/新工单检索服务、标准库 HTTP 服务、readiness 与本地性能测量 |
+| `issuelens/api.py` | 回放/新工单检索服务、标准库 HTTP 服务、`GET /` 白名单静态资源、readiness 与本地性能测量 |
 | `tests/test_human_review.py` | 人工复核夹具、指标、协议校验、拒绝用例、agreement 与只读回归测试 |
 | `tests/test_api.py` | 独立 API 测试：`/search`、错误码、文本上限、cutoff 边界、并发、日志与元数据 |
+| `tests/test_workbench.py` | 工作台契约测试：bundle 与 live 逐字段相等、清单白名单、HTTP/错误、无障碍与兼容性 |
 | `tests/test_install_smoke.py` | 隔离 build/install 冒烟：干净源码构建 wheel、全新 venv 安装并运行 gate/serve |
 | `docs/triage-api.md` | triage API 契约、Stage 2 选择依据、本机安全边界、安装/容器与测量命令 |
+| `docs/user-workbench.md` | 第一阶段工作台双模式、产品结果契约、5 个场景、静态发布边界与未来云 API 演进 |
 | `docs/human-review.md` | 人工复核 JSONL schema、导入校验、指标定义、合成夹具边界与只读命令 |
 | `pyproject.toml` / `Dockerfile` | 无第三方依赖的本地安装入口、包内夹具资源配置与最小容器镜像 |
 
@@ -193,8 +233,10 @@ holdout。安装版默认不再从包父目录推测仓库数据，数据不在�
 与 `scripts/docker_gate.sh` 的最小 Linux CI 真实 Docker 门禁，并已在公开仓库
 `chenanping12-dotcom/IssueLens` 的 GitHub hosted Linux runner 上通过
 （[run 51308251376](https://github.com/chenanping12-dotcom/IssueLens/actions/runs/51308251376)；
-见[Linux CI Docker 门禁](docs/ci-docker-gate.md)），本阶段未实现 learned ranker、review UI，
-也未写回训练集或生产数据。详见
+见[Linux CI Docker 门禁](docs/ci-docker-gate.md)），第一阶段用户工作台已实现静态合成
+回放与同源 live 双模式（见 [docs/user-workbench.md](docs/user-workbench.md)）；尚未实现
+learned ranker、账号/云端持久化复核或写回训练集与生产数据。详见
 [docs/retrieval-benchmark.md](docs/retrieval-benchmark.md)、
-[docs/triage-api.md](docs/triage-api.md) 与
+[docs/triage-api.md](docs/triage-api.md)、
+[docs/user-workbench.md](docs/user-workbench.md) 与
 [docs/human-review.md](docs/human-review.md)。

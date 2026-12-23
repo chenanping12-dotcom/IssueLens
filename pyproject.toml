@@ -20,4 +20,10 @@ packages = ["issuelens", "issuelens.resources"]
 issuelens = [
     "resources/benchmarks/*.json",
     "resources/benchmarks/*.jsonl",
+    "resources/web/*.html",
+    "resources/web/*.css",
+    "resources/web/*.js",
+    "resources/web/*.json",
+    "resources/web/lib/*.js",
+    "resources/web/data/*.json",
 ]
