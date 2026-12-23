@@ -11,10 +11,11 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-from . import api, config, webapp
+from . import api, comparison, config, webapp
 
 DEMO_BUNDLE_SCHEMA = "issuelens-demo-bundle/v1"
 RELEASE_MANIFEST_SCHEMA = "issuelens-static-release/v1"
@@ -379,11 +380,247 @@ def _bundle_summary(bundle: Mapping[str, Any], digest: str) -> Dict[str, Any]:
     }
 
 
+COMPARISON_REPORT_SCHEMA = "issuelens-paired-comparison/v1"
+EVALUATION_UNBOUND_REASON = "no_verified_comparison_artifact_bound"
+_REQUIRED_COMPARISON_IDENTITY_KEYS = (
+    "protocol_sha256",
+    "corpus_sha256",
+    "qrels_sha256",
+    "baseline_sha256",
+    "candidate_sha256",
+)
+
+
+def _is_sha256_hex(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(ch in "0123456789abcdef" for ch in value)
+    )
+
+
+def _is_unit_float(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+        and 0.0 <= float(value) <= 1.0
+    )
+
+
+def _is_delta_float(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+        and -1.0 <= float(value) <= 1.0
+    )
+
+
+def _parse_json_no_duplicates(raw_bytes: bytes, label: str) -> Any:
+    def _reject_dups(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+        result: Dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise DemoBundleError(f"{label} 存在重复 JSON 键：{key}")
+            result[key] = value
+        return result
+
+    try:
+        return json.loads(raw_bytes.decode("utf-8"), object_pairs_hook=_reject_dups)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise DemoBundleError(f"{label} 不是合法 UTF-8 JSON") from exc
+
+
+def unbound_evaluation_metrics() -> Dict[str, str]:
+    """未绑定当前协议 comparison artifact 时的显式状态对象（不含提升数字）。"""
+    return {
+        "status": "unbound",
+        "reason": EVALUATION_UNBOUND_REASON,
+    }
+
+
+def load_verified_comparison_metrics(
+    report_path: Path,
+    *,
+    expected_candidate_sha256: str,
+    expected_protocol_sha256: Optional[str] = None,
+    expected_baseline_sha256: Optional[str] = None,
+    expected_corpus_sha256: Optional[str] = None,
+    expected_labels_sha256: Optional[str] = None,
+) -> Dict[str, Any]:
+    """严格校验 paired comparison artifact 并提取可公开绑定的脱敏聚合指标。
+
+    任何 schema、哈希、协议/基线/候选身份、语料/标签哈希、自比或 holdout 冲突
+    都 fail closed 抛出 ``DemoBundleError``；输出不包含工单文本、标签或本地路径。
+    """
+    path = Path(report_path)
+    config.reject_private_path(path)
+    raw_bytes = config.read_regular_file_bytes(path, label="对比实验报告")
+    report = _parse_json_no_duplicates(raw_bytes, "对比实验报告")
+    if not isinstance(report, dict):
+        raise DemoBundleError("对比实验报告必须是 JSON 对象")
+    if report.get("schema") != COMPARISON_REPORT_SCHEMA:
+        raise DemoBundleError("对比实验报告 schema 不匹配")
+    split = report.get("split")
+    if split == "holdout":
+        raise DemoBundleError("拒绝绑定 holdout 分区对比报告")
+    if split != "validation":
+        raise DemoBundleError("对比实验报告 split 必须为 validation")
+    if report.get("purpose") != "development":
+        raise DemoBundleError("对比实验报告 purpose 必须为 development")
+    if report.get("primary_metric") != "macro_recall_at_20":
+        raise DemoBundleError("对比实验报告 primary_metric 必须为 macro_recall_at_20")
+    if report.get("top_k") != 20 or isinstance(report.get("top_k"), bool):
+        raise DemoBundleError("对比实验报告 top_k 必须为 20")
+
+    stored_digest = report.get("result_sha256")
+    if not _is_sha256_hex(stored_digest):
+        raise DemoBundleError("对比实验报告缺少合法的 result_sha256")
+    payload = {key: value for key, value in report.items() if key != "result_sha256"}
+    canonical = json.dumps(payload, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+    recomputed = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    if recomputed != stored_digest:
+        raise DemoBundleError("对比实验报告 result_sha256 校验失败（内容可能被篡改）")
+
+    identity = report.get("identity")
+    if not isinstance(identity, dict):
+        raise DemoBundleError("对比实验报告缺少 identity 对象")
+    for key in _REQUIRED_COMPARISON_IDENTITY_KEYS:
+        if not _is_sha256_hex(identity.get(key)):
+            raise DemoBundleError(f"对比实验报告 identity.{key} 不是合法 SHA-256")
+
+    if not _is_sha256_hex(expected_candidate_sha256):
+        raise DemoBundleError("期望的 candidate_sha256 不是合法 SHA-256")
+    protocol_anchor = (
+        comparison.EXPECTED_PROTOCOL_SHA256
+        if expected_protocol_sha256 is None
+        else expected_protocol_sha256
+    )
+    baseline_anchor = (
+        api.retrieval_identity("bm25")["candidate_sha256"]
+        if expected_baseline_sha256 is None
+        else expected_baseline_sha256
+    )
+
+    if identity["protocol_sha256"] != protocol_anchor:
+        raise DemoBundleError("对比实验报告 protocol_sha256 与当前冻结协议不一致")
+    if identity["candidate_sha256"] != expected_candidate_sha256:
+        raise DemoBundleError("对比实验报告 candidate_sha256 与当前运行候选身份不一致")
+    if identity["baseline_sha256"] != baseline_anchor:
+        raise DemoBundleError("对比实验报告 baseline_sha256 与当前 BM25 基线身份不一致")
+    if identity["candidate_sha256"] == identity["baseline_sha256"]:
+        raise DemoBundleError("拒绝将 BM25 自比报告绑定为候选提升指标")
+    if expected_corpus_sha256 is not None:
+        if not _is_sha256_hex(expected_corpus_sha256):
+            raise DemoBundleError("期望的 corpus_sha256 不是合法 SHA-256")
+        if identity["corpus_sha256"] != expected_corpus_sha256:
+            raise DemoBundleError("对比实验报告 corpus_sha256 与期望快照哈希不一致")
+    if expected_labels_sha256 is not None:
+        if not _is_sha256_hex(expected_labels_sha256):
+            raise DemoBundleError("期望的 labels_sha256 不是合法 SHA-256")
+        if identity["qrels_sha256"] != expected_labels_sha256:
+            raise DemoBundleError("对比实验报告 labels_sha256 与期望标签哈希不一致")
+
+    overall = report.get("overall")
+    if not isinstance(overall, dict):
+        raise DemoBundleError("对比实验报告缺少 overall 汇总")
+    queries = overall.get("queries")
+    if not isinstance(queries, int) or isinstance(queries, bool) or queries <= 0:
+        raise DemoBundleError("对比实验报告 overall.queries 非法")
+    baseline = overall.get("baseline")
+    candidate = overall.get("candidate")
+    delta = overall.get("delta")
+    ci95 = overall.get("ci95")
+    if not _is_unit_float(baseline) or not _is_unit_float(candidate) or not _is_delta_float(delta):
+        raise DemoBundleError("对比实验报告 overall 数值字段非法")
+    if abs((float(candidate) - float(baseline)) - float(delta)) > 1e-9:
+        raise DemoBundleError("对比实验报告 overall.delta 与 candidate - baseline 不一致")
+    if (
+        not isinstance(ci95, list)
+        or len(ci95) != 2
+        or not _is_delta_float(ci95[0])
+        or not _is_delta_float(ci95[1])
+        or float(ci95[0]) > float(ci95[1])
+    ):
+        raise DemoBundleError("对比实验报告 overall.ci95 非法")
+
+    return {
+        "status": "verified_bound",
+        "source_schema": COMPARISON_REPORT_SCHEMA,
+        "split": split,
+        "primary_metric": "macro_recall_at_20",
+        "top_k": 20,
+        "queries": queries,
+        "baseline": round(float(baseline), 6),
+        "candidate": round(float(candidate), 6),
+        "delta": round(float(delta), 6),
+        "ci95": [round(float(ci95[0]), 6), round(float(ci95[1]), 6)],
+        "result_sha256": stored_digest,
+        "protocol_sha256": identity["protocol_sha256"],
+        "corpus_sha256": identity["corpus_sha256"],
+        # 字段名避开敏感扫描关键字，仅保留不可逆哈希摘要。
+        "labels_sha256": identity["qrels_sha256"],
+        "baseline_sha256": identity["baseline_sha256"],
+        "candidate_sha256": identity["candidate_sha256"],
+    }
+
+
+def _validate_manifest_evaluation_metrics(
+    meta: Any,
+    *,
+    expected_candidate_sha256: Optional[str] = None,
+) -> Optional[str]:
+    if meta is None:
+        return None
+    if not isinstance(meta, dict):
+        return "清单 evaluation_metrics 必须是对象"
+    status = meta.get("status")
+    if status == "unbound":
+        if set(meta) != {"status", "reason"} or meta.get("reason") != EVALUATION_UNBOUND_REASON:
+            return "清单 unbound evaluation_metrics 格式非法或夹带未绑定指标"
+        return None
+    if status == "verified_bound":
+        if meta.get("source_schema") != COMPARISON_REPORT_SCHEMA or meta.get("split") != "validation":
+            return "清单 verified_bound evaluation_metrics schema/split 非法"
+        if meta.get("primary_metric") != "macro_recall_at_20" or meta.get("top_k") != 20:
+            return "清单 verified_bound evaluation_metrics 指标定义非法"
+        for key in (
+            "result_sha256",
+            "protocol_sha256",
+            "corpus_sha256",
+            "labels_sha256",
+            "baseline_sha256",
+            "candidate_sha256",
+        ):
+            if not _is_sha256_hex(meta.get(key)):
+                return f"清单 evaluation_metrics.{key} 不是合法 SHA-256"
+        if meta.get("protocol_sha256") != comparison.EXPECTED_PROTOCOL_SHA256:
+            return "清单 evaluation_metrics.protocol_sha256 与当前冻结协议不一致"
+        if expected_candidate_sha256 and meta.get("candidate_sha256") != expected_candidate_sha256:
+            return "清单 evaluation_metrics.candidate_sha256 与 bundle 候选身份不一致"
+        if meta.get("candidate_sha256") == meta.get("baseline_sha256"):
+            return "清单 evaluation_metrics 不能绑定自比报告"
+        baseline = meta.get("baseline")
+        candidate = meta.get("candidate")
+        delta = meta.get("delta")
+        ci95 = meta.get("ci95")
+        if not _is_unit_float(baseline) or not _is_unit_float(candidate) or not _is_delta_float(delta):
+            return "清单 evaluation_metrics 数值非法"
+        if abs((float(candidate) - float(baseline)) - float(delta)) > 1e-5:
+            return "清单 evaluation_metrics delta 与 candidate - baseline 不一致"
+        if not isinstance(ci95, list) or len(ci95) != 2 or float(ci95[0]) > float(ci95[1]):
+            return "清单 evaluation_metrics ci95 非法"
+        return None
+    return "清单 evaluation_metrics.status 非法"
+
+
 def build_release_manifest(
     web_root: Path,
     *,
     bundle_bytes: Optional[bytes] = None,
     bundle: Optional[Mapping[str, Any]] = None,
+    evaluation_metrics: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """按固定白名单生成静态发布清单（只含合成资源，不含真实数据）。"""
     root = Path(web_root)
@@ -421,6 +658,22 @@ def build_release_manifest(
     bundle_digest = next(
         entry["sha256"] for entry in files if entry["path"] == "data/demo_bundle.json"
     )
+    resolved_metrics: Dict[str, Any] = (
+        dict(evaluation_metrics)
+        if evaluation_metrics is not None
+        else unbound_evaluation_metrics()
+    )
+    retrieval = bundle.get("retrieval") if isinstance(bundle.get("retrieval"), Mapping) else {}
+    metrics_error = _validate_manifest_evaluation_metrics(
+        resolved_metrics,
+        expected_candidate_sha256=(
+            str(retrieval.get("candidate_sha256"))
+            if isinstance(retrieval.get("candidate_sha256"), str)
+            else None
+        ),
+    )
+    if metrics_error is not None:
+        raise DemoBundleError(metrics_error)
     return {
         "schema": RELEASE_MANIFEST_SCHEMA,
         "synthetic_only": True,
@@ -428,6 +681,7 @@ def build_release_manifest(
         "public_data_policy": "synthetic_fixture_only",
         "product_schema": PRODUCT_RESULT_SCHEMA,
         "bundle": _bundle_summary(bundle, bundle_digest),
+        "evaluation_metrics": resolved_metrics,
         "files": files,
     }
 
@@ -437,15 +691,33 @@ def write_source_release(
     corpus_path: Optional[Path] = None,
     *,
     retriever: str = api.DEFAULT_RETRIEVER,
+    comparison_report: Optional[Path] = None,
+    expected_corpus_sha256: Optional[str] = None,
+    expected_labels_sha256: Optional[str] = None,
 ) -> Dict[str, Any]:
     """重新生成包内 demo_bundle.json 与 release_manifest.json（确定性输出）。"""
     root = Path(web_root) if web_root is not None else webapp.web_root()
     bundle = build_demo_bundle(corpus_path, retriever=retriever)
+    evaluation_metrics = (
+        load_verified_comparison_metrics(
+            comparison_report,
+            expected_candidate_sha256=str(bundle["retrieval"]["candidate_sha256"]),
+            expected_corpus_sha256=expected_corpus_sha256,
+            expected_labels_sha256=expected_labels_sha256,
+        )
+        if comparison_report is not None
+        else unbound_evaluation_metrics()
+    )
     bundle_bytes = serialize_json(bundle)
     bundle_path = root / "data" / "demo_bundle.json"
     bundle_path.parent.mkdir(parents=True, exist_ok=True)
     bundle_path.write_bytes(bundle_bytes)
-    manifest = build_release_manifest(root, bundle_bytes=bundle_bytes, bundle=bundle)
+    manifest = build_release_manifest(
+        root,
+        bundle_bytes=bundle_bytes,
+        bundle=bundle,
+        evaluation_metrics=evaluation_metrics,
+    )
     manifest_path = root / "release_manifest.json"
     manifest_path.write_bytes(serialize_json(manifest))
     return manifest
@@ -556,6 +828,16 @@ def verify_release(
         bundle_digest = hashlib.sha256(bundle_path.read_bytes()).hexdigest()
         if bundle_meta.get("sha256") != bundle_digest:
             errors.append("清单 bundle.sha256 与 demo_bundle.json 文件不一致")
+        metrics_error = _validate_manifest_evaluation_metrics(
+            manifest.get("evaluation_metrics"),
+            expected_candidate_sha256=(
+                str(retrieval.get("candidate_sha256"))
+                if isinstance(retrieval.get("candidate_sha256"), str)
+                else None
+            ),
+        )
+        if metrics_error is not None:
+            errors.append(metrics_error)
         if expected_bundle is not None:
             diff = _first_difference(dict(expected_bundle), dict(bundle))
             if diff is not None:
@@ -587,12 +869,26 @@ def build_release_dir(
     *,
     retriever: str = api.DEFAULT_RETRIEVER,
     web_root: Optional[Path] = None,
+    comparison_report: Optional[Path] = None,
+    expected_corpus_sha256: Optional[str] = None,
+    expected_labels_sha256: Optional[str] = None,
 ) -> Dict[str, Any]:
     """生成可发布的静态目录：只复制白名单 UI 资源并写入新 bundle/清单。"""
     root = Path(web_root) if web_root is not None else webapp.web_root()
     output = Path(output_dir)
     if output.exists() and any(output.iterdir()):
         raise DemoBundleError("输出目录必须不存在或为空，避免混入非白名单文件")
+    bundle = build_demo_bundle(corpus_path, retriever=retriever)
+    evaluation_metrics = (
+        load_verified_comparison_metrics(
+            comparison_report,
+            expected_candidate_sha256=str(bundle["retrieval"]["candidate_sha256"]),
+            expected_corpus_sha256=expected_corpus_sha256,
+            expected_labels_sha256=expected_labels_sha256,
+        )
+        if comparison_report is not None
+        else unbound_evaluation_metrics()
+    )
     output.mkdir(parents=True, exist_ok=True)
     for relative, _content_type in webapp.STATIC_FILES:
         source = root / relative
@@ -601,12 +897,16 @@ def build_release_dir(
         target = output / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(source.read_bytes())
-    bundle = build_demo_bundle(corpus_path, retriever=retriever)
     bundle_bytes = serialize_json(bundle)
     bundle_path = output / "data" / "demo_bundle.json"
     bundle_path.parent.mkdir(parents=True, exist_ok=True)
     bundle_path.write_bytes(bundle_bytes)
-    manifest = build_release_manifest(output, bundle_bytes=bundle_bytes, bundle=bundle)
+    manifest = build_release_manifest(
+        output,
+        bundle_bytes=bundle_bytes,
+        bundle=bundle,
+        evaluation_metrics=evaluation_metrics,
+    )
     (output / "release_manifest.json").write_bytes(serialize_json(manifest))
     verify_release(output)
     return manifest

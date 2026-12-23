@@ -346,6 +346,210 @@ class DemoBundleContractTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             workbench.build_demo_bundle(private_dir / "corpus.jsonl")
 
+    def test_comparison_report_binding_fails_closed_on_hash_or_identity_mismatch(self) -> None:
+        from issuelens import comparison
+
+        tmp = Path(tempfile.mkdtemp(prefix="issuelens-workbench-cmp-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        expected_candidate = self.service.candidate_sha256
+        expected_baseline = api.retrieval_identity("bm25")["candidate_sha256"]
+        expected_protocol = comparison.EXPECTED_PROTOCOL_SHA256
+        corpus_digest = "a" * 64
+        labels_digest = "b" * 64
+
+        def _write_report(name: str, report_obj: dict, *, recompute: bool = True) -> Path:
+            obj = json.loads(json.dumps(report_obj))
+            if recompute:
+                payload = {k: v for k, v in obj.items() if k != "result_sha256"}
+                canonical = json.dumps(payload, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+                obj["result_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            path = tmp / name
+            path.write_text(json.dumps(obj), encoding="utf-8")
+            return path
+
+        valid_obj = {
+            "schema": workbench.COMPARISON_REPORT_SCHEMA,
+            "split": "validation",
+            "purpose": "development",
+            "primary_metric": "macro_recall_at_20",
+            "top_k": 20,
+            "identity": {
+                "protocol_sha256": expected_protocol,
+                "corpus_sha256": corpus_digest,
+                "qrels_sha256": labels_digest,
+                "baseline_sha256": expected_baseline,
+                "candidate_sha256": expected_candidate,
+            },
+            "overall": {
+                "queries": 205,
+                "baseline": 0.4,
+                "candidate": 0.5,
+                "delta": 0.1,
+                "ci95": [0.05, 0.15],
+            },
+            "result_sha256": "0" * 64,
+        }
+        valid_path = _write_report("valid.json", valid_obj)
+        bound = workbench.load_verified_comparison_metrics(
+            valid_path,
+            expected_candidate_sha256=expected_candidate,
+            expected_corpus_sha256=corpus_digest,
+            expected_labels_sha256=labels_digest,
+        )
+        self.assertEqual(bound["status"], "verified_bound")
+        self.assertEqual(bound["candidate_sha256"], expected_candidate)
+        self.assertEqual(bound["protocol_sha256"], expected_protocol)
+        self.assertEqual(bound["labels_sha256"], labels_digest)
+        self.assertNotIn("qrels", json.dumps(bound).lower())
+
+        # 通过 build_release_dir 绑定合法报告时，manifest 可通过 verify_release。
+        out_ok = tmp / "pages-bound"
+        manifest = workbench.build_release_dir(
+            out_ok,
+            CORPUS_PATH,
+            comparison_report=valid_path,
+            expected_corpus_sha256=corpus_digest,
+            expected_labels_sha256=labels_digest,
+        )
+        self.assertEqual(manifest["evaluation_metrics"]["status"], "verified_bound")
+        workbench.verify_release(out_ok)
+
+        # 篡改 result_sha256 或内容 -> fail closed。
+        tampered = _write_report("tampered.json", valid_obj)
+        tampered_obj = json.loads(tampered.read_text(encoding="utf-8"))
+        tampered_obj["overall"]["candidate"] = 0.9
+        tampered_obj["overall"]["delta"] = 0.5
+        tampered.write_text(json.dumps(tampered_obj), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "result_sha256"):
+            workbench.load_verified_comparison_metrics(
+                tampered, expected_candidate_sha256=expected_candidate
+            )
+
+        # 各类身份/协议/语料/标签/分区/自比/schema 不匹配 -> fail closed。
+        bad_cases = [
+            ("bad-candidate", {"identity": {**valid_obj["identity"], "candidate_sha256": "c" * 64}}, "candidate_sha256"),
+            ("self-compare", {"identity": {**valid_obj["identity"], "candidate_sha256": expected_baseline}}, "candidate_sha256"),
+            ("bad-protocol", {"identity": {**valid_obj["identity"], "protocol_sha256": "d" * 64}}, "protocol_sha256"),
+            ("bad-baseline", {"identity": {**valid_obj["identity"], "baseline_sha256": "e" * 64}}, "baseline_sha256"),
+            ("holdout", {"split": "holdout"}, "holdout"),
+            ("bad-schema", {"schema": "other/v1"}, "schema"),
+            ("bad-delta", {"overall": {**valid_obj["overall"], "delta": 0.2}}, "delta"),
+        ]
+        for label, patch, msg in bad_cases:
+            with self.subTest(case=label):
+                obj = {**valid_obj, **patch}
+                bad_path = _write_report(f"{label}.json", obj)
+                with self.assertRaisesRegex(ValueError, msg):
+                    workbench.load_verified_comparison_metrics(
+                        bad_path,
+                        expected_candidate_sha256=expected_candidate,
+                        expected_corpus_sha256=corpus_digest,
+                        expected_labels_sha256=labels_digest,
+                    )
+
+        # 当期望候选身份与基线相同时，仍必须拒绝自比报告作为候选提升证据。
+        self_cmp_path = _write_report(
+            "bm25-self.json",
+            {
+                **valid_obj,
+                "identity": {**valid_obj["identity"], "candidate_sha256": expected_baseline},
+                "overall": {**valid_obj["overall"], "candidate": 0.4, "delta": 0.0, "ci95": [0.0, 0.0]},
+            },
+        )
+        with self.assertRaisesRegex(ValueError, "自比"):
+            workbench.load_verified_comparison_metrics(
+                self_cmp_path,
+                expected_candidate_sha256=expected_baseline,
+            )
+
+        # 语料/标签哈希不匹配 -> fail closed。
+        with self.assertRaisesRegex(ValueError, "corpus_sha256"):
+            workbench.load_verified_comparison_metrics(
+                valid_path,
+                expected_candidate_sha256=expected_candidate,
+                expected_corpus_sha256="f" * 64,
+            )
+        with self.assertRaisesRegex(ValueError, "labels_sha256"):
+            workbench.load_verified_comparison_metrics(
+                valid_path,
+                expected_candidate_sha256=expected_candidate,
+                expected_labels_sha256="f" * 64,
+            )
+
+        # 若本地存在旧协议或 BM25 自比报告，CLI --comparison-report 必须 fail closed。
+        for rel in (
+            "reports/comparison_validation.json",
+            "reports/experiments/validation_qtf_char_tb_rrf_eq_comparison.json",
+        ):
+            report_file = config.PROJECT_ROOT / rel
+            if report_file.is_file():
+                with self.subTest(local_report=rel):
+                    proc = subprocess.run(
+                        [
+                            sys.executable, "-m", "scripts.build_demo_site",
+                            "--check", "--comparison-report", str(report_file),
+                        ],
+                        cwd=str(config.PROJECT_ROOT),
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=30,
+                    )
+                    self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+        # 静态页面和演示脚本不得硬编码未绑定的提升对比数字或“零外部推理成本”。
+        html_text = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        demo_doc = (config.PROJECT_ROOT / "docs" / "demo-script.md").read_text(encoding="utf-8")
+        for forbidden_claim in ("0.4268", "0.5707", "+0.1439", "0.0951", "0.1951", "零外部推理成本"):
+            self.assertNotIn(forbidden_claim, html_text)
+            self.assertNotIn(forbidden_claim, demo_doc)
+        self.assertIn("train 早期时间窗口聚合（非 holdout）", html_text)
+        self.assertIn("当前未调用外部模型服务", html_text)
+        self.assertIn("train 早期时间窗口聚合（非 holdout", demo_doc)
+        self.assertIn("当前未调用外部模型服务", demo_doc)
+        manifest = workbench.verify_release(WEB_ROOT)
+        self.assertEqual(manifest["evaluation_metrics"]["status"], "unbound")
+
+    def test_user_facing_docs_do_not_claim_unbound_validation_uplift(self) -> None:
+        readme = (config.PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+        human_review = (config.PROJECT_ROOT / "docs" / "human-review.md").read_text(encoding="utf-8")
+        triage_doc = (config.PROJECT_ROOT / "docs" / "triage-api.md").read_text(encoding="utf-8")
+        exp_doc = (config.PROJECT_ROOT / "docs" / "retrieval-experiments.md").read_text(encoding="utf-8")
+        error_doc = (config.PROJECT_ROOT / "docs" / "error-analysis.md").read_text(encoding="utf-8")
+        demo_doc = (config.PROJECT_ROOT / "docs" / "demo-script.md").read_text(encoding="utf-8")
+        workbench_doc = (config.PROJECT_ROOT / "docs" / "user-workbench.md").read_text(encoding="utf-8")
+        html_text = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+
+        # 主 README 与 human-review 入口不得保留无绑定 validation uplift 结论。
+        for text, name in ((readme, "README.md"), (human_review, "docs/human-review.md")):
+            for forbidden in ("0.5707", "0.4268", "+0.1439", "0.0951", "0.1951", "冻结结论", "冻结的 validation 证据"):
+                self.assertNotIn(forbidden, text, f"{name} contains {forbidden}")
+            self.assertIn("protocol_sha256", text, name)
+            self.assertIn("非当前版本验证", text, name)
+            self.assertIn("BM25 自比", text, name)
+
+        # 保留历史数值的档案文档必须显著标注 legacy / 旧协议 hash 不匹配 / 非当前验证。
+        for text, name in (
+            (triage_doc, "docs/triage-api.md"),
+            (exp_doc, "docs/retrieval-experiments.md"),
+        ):
+            self.assertIn("历史实验档案声明", text, name)
+            self.assertIn("非当前版本验证", text, name)
+            self.assertIn("不得用于面试证明当前提升", text, name)
+            self.assertIn("982fd136", text, name)
+            self.assertIn("20ed4e92", text, name)
+            self.assertNotIn("Train 独立时间窗口", text, name)
+            self.assertNotIn("完全独立的早期时间窗口", text, name)
+            self.assertNotIn("两个不相交时间窗口均稳定显著超越基线，无过拟合迹象", text, name)
+
+        # error-analysis、workbench、demo-script 与技术面板口径一致。
+        self.assertIn("早期训练窗口聚合（非 holdout", error_doc)
+        self.assertIn("unbound", workbench_doc)
+        for text, name in ((demo_doc, "docs/demo-script.md"), (html_text, "index.html")):
+            for forbidden in ("0.4268", "0.5707", "+0.1439", "0.0951", "0.1951", "零外部推理成本", "独立时间窗口", "独立窗口"):
+                self.assertNotIn(forbidden, text, f"{name} contains {forbidden}")
+
 
 class WorkbenchServerTest(unittest.TestCase):
     @classmethod

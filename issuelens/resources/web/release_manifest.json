@@ -15,23 +15,27 @@
     "candidate_sha256": "ea72b7a4524a5949325ca8e48033a3b89216be963fc45fea9f7f3a632c953538",
     "case_count": 5
   },
+  "evaluation_metrics": {
+    "status": "unbound",
+    "reason": "no_verified_comparison_artifact_bound"
+  },
   "files": [
     {
       "path": "index.html",
-      "sha256": "e775db171debb3e77f46b6094b93424b127ea811f6d362c61983f07738a21a75",
-      "bytes": 7807,
+      "sha256": "b6a3c5098ee323d29513469b9121b88659aaf688cbdaa84033aaac24633be6e4",
+      "bytes": 26805,
       "kind": "ui_asset"
     },
     {
       "path": "styles.css",
-      "sha256": "fbefe771a70f4b1f370851430587817a483d29296ba53dcec1d269701520dbb8",
-      "bytes": 9252,
+      "sha256": "0237cbed32f6228c88229a9d447d1eace27e8e5cd247ad9678e821d262ff9a41",
+      "bytes": 28792,
       "kind": "ui_asset"
     },
     {
       "path": "app.js",
-      "sha256": "bf101b1f18ea6d86b412462170d1bf161637e161305fa3efc3595a8ca90229d2",
-      "bytes": 32578,
+      "sha256": "e706e40f718b096a7a86af48bce0ad3a252b08e1b834fe2b5f84e29581717693",
+      "bytes": 42316,
       "kind": "ui_asset"
     },
     {

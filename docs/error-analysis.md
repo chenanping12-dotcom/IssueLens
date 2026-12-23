@@ -75,6 +75,8 @@ py -m issuelens error-analysis --split validation --retriever bm25 `
 
 ### 3.1 总览与排名/失败类型分布
 
+> 口径说明：`train`（`n=1,074`）为同一冻结快照内的**早期训练窗口聚合（非 holdout，非完全独立未见测试集）**；下表为单次实时错误分析观测值，不构成对 BM25 的当前协议配对 uplift 证明。
+
 | 指标 | Validation (`n=205`) | Train (`n=1,074`) |
 | --- | ---: | ---: |
 | Recall@20 | **0.5707** | **0.6713** |

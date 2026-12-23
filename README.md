@@ -20,10 +20,14 @@ Linux CI 真实 Docker 构建/运行门禁（workflow、资源限制、日志脱
 `error-analysis` 分层结果、刷新后的 API 运维基准元数据与路径防护合并说明；
 [第一阶段用户工作台](docs/user-workbench.md) 记录零依赖静态合成回放（GitHub Pages）
 与同源 live `POST /search` 双模式、产品结果契约、5 个固定场景、页内匿名复核、live
-来源分级与 fail-closed、canonical 合成夹具哈希门禁和静态发布清单边界。当前默认检索器是 Stage 2 验证过的 `qtf_char_tb_rrf_eq`（BM25F + 标题/正文字符 n-gram
+来源分级与 fail-closed、canonical 合成夹具哈希门禁和静态发布清单边界。当前默认检索器是 `qtf_char_tb_rrf_eq`（BM25F + 标题/正文字符 n-gram
 TF-IDF 等权 RRF），可用 `--retriever bm25` 回退到 Stage 1 BM25；尚未训练排序或向量模型。
-默认检索器身份、validation 冻结结论（macro Recall@20 `0.5707` 对 BM25 `0.4268`）与
-已受历史污染的 holdout 隔离状态均未改变；人工复核夹具为合成契约数据，不是真实标注。
+默认检索器身份与已受历史污染的 holdout 隔离状态均未改变；历史冻结 validation 实验记录
+使用旧 `protocol_sha256`（与当前冻结协议 hash 不匹配，且根目录
+`reports/comparison_validation.json` 仅为 BM25 自比 `delta=0`），**非当前版本验证，
+不得用于面试或对外证明当前提升**（档案见 [Stage 2 历史实验记录](docs/retrieval-experiments.md)）。
+`train` 早期训练窗口聚合（非 holdout，同源冻结快照，非完全独立未见测试集）仅作本地开发
+快照观测；人工复核夹具为合成契约数据，不是真实标注。
 
 ## 环境与命令
 

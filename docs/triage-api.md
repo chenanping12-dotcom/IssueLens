@@ -12,19 +12,24 @@ BM25F（标题权重 2.0、正文权重 1.0、`b_title=0.5`、`b_body=0.75`，�
 与标题+正文字符 4–5 gram TF-IDF（前 1500 字符、前缀 IDF、`max_df_ratio=0.85`）
 做等权 RRF 融合（`k=60`、`depth=100`）。
 
-它满足“有可证明增益才替换 BM25”的条件（数字来自本地生成的
-`reports/experiments/phase_b_summary.json`；交付仓库提交了脱敏摘要夹具
-`tests/fixtures/stage2_evidence.json`，默认测试不再依赖被 `.gitignore` 排除的报告文件；
-未读取 holdout）：
+> **历史实验档案声明（非当前版本验证）**：下表数字源自历史本地
+> `reports/experiments/phase_b_summary.json`（运行于旧 `protocol_sha256=982fd136…` 与
+> 旧 BM25 基线身份 `7146763a…`；当前冻结协议已更新为 `20ed4e92…`，当前 BM25 身份为
+> `ef82e1bf…`，根目录 `reports/comparison_validation.json` 仅为 BM25 自比 `delta=0`）。
+> 下列 `validation` uplift 与 CI 仅作历史档案保留，**当前冻结协议 hash 不匹配，
+> 非当前版本验证，不得用于面试证明当前提升**；如需对外或向静态工作台宣称提升，需在
+> 当前协议下重跑并通过 `scripts.build_demo_site --comparison-report` 哈希与身份校验
+> 绑定。交付仓库提交的 `tests/fixtures/stage2_evidence.json` 亦仅为该历史摘要的脱敏
+> 夹具，不读取 holdout。
 
-| 证据 | BM25 | `qtf_char_tb_rrf_eq` | 配对差值 / 95% CI |
+| 历史实验记录（旧协议，非当前验证） | BM25 | `qtf_char_tb_rrf_eq` | 配对差值 / 95% CI（旧协议） |
 | --- | ---: | ---: | --- |
-| Validation（205 条查询）macro Recall@20 | 0.4268 | 0.5707 | +0.1439 `[+0.0951, +0.1951]` |
+| Validation（205 条查询，legacy）macro Recall@20 | 0.4268 | 0.5707 | +0.1439 `[+0.0951, +0.1951]` |
 | 合成夹具契约门禁（13 条用例） | 通过 | 通过（`Recall@5=1.0`、`MRR@5=0.916667`、0 泄漏） | — |
-| Train 独立时间窗口（1,074 条查询，等权融合 `qtf_char_tb_norm_50` 复核） | 0.5480 | 0.6685 | +0.1206 `[+0.0987, +0.1434]` |
+| `train` 早期训练窗口（非 holdout，同源冻结快照，1,074 条查询，`qtf_char_tb_norm_50` 历史记录） | 0.5480 | 0.6685 | +0.1206 `[+0.0987, +0.1434]` |
 
-`qtf_char_tb_norm_50` 与 `qtf_char_tb_rrf_eq` 在 Validation 上分数相同（0.5707），
-Phase B 的 train 窗口记录了前者；`qtf_char_tb_rrf_eq` 具名候选在 Phase B 直接通过了
+`qtf_char_tb_norm_50` 与 `qtf_char_tb_rrf_eq` 在该历史 Validation 记录上分数相同（0.5707），
+Phase B 的 `train` 早期训练窗口记录了前者；`qtf_char_tb_rrf_eq` 具名候选在 Phase B 通过了
 合成夹具门禁。API 启动时把 `STAGE2_SPEC.candidate_sha256()` 与第一阶段实验记录的
 候选身份 `ea72b7a4524a5949325ca8e48033a3b89216be963fc45fea9f7f3a632c953538`
 绑定（暴露为 `candidate_sha256`）；若参数或 `retrieval_candidates.py` 变化，测试会失败

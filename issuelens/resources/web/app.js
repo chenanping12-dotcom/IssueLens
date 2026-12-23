@@ -14,6 +14,12 @@ import {
 
 const els = {
   runtimeBadge: document.getElementById("runtime-badge"),
+  viewUser: document.getElementById("view-user"),
+  viewTech: document.getElementById("view-tech"),
+  heroCta: document.getElementById("hero-cta"),
+  heroTechCta: document.getElementById("hero-tech-cta"),
+  techShowcase: document.getElementById("tech-showcase"),
+  techBack: document.getElementById("tech-back"),
   globalLoading: document.getElementById("global-loading"),
   globalError: document.getElementById("global-error"),
   livePanel: document.getElementById("live-panel"),
@@ -34,6 +40,8 @@ const els = {
   resultSummary: document.getElementById("result-summary"),
   matches: document.getElementById("matches"),
   reviewPanel: document.getElementById("review-panel"),
+  reviewProgressLabel: document.getElementById("review-progress-label"),
+  reviewProgressBar: document.getElementById("review-progress-bar"),
   completeReview: document.getElementById("complete-review"),
   reviewSummary: document.getElementById("review-summary"),
   reviewConfirmation: document.getElementById("review-confirmation"),
@@ -45,6 +53,7 @@ const els = {
 
 const state = {
   mode: null,
+  view: "user",
   source: null,
   bundle: null,
   cases: [],
@@ -61,6 +70,34 @@ const state = {
 };
 
 let probedHealth = null;
+
+// 本机 live 模式的快捷预填示例（均来自真实可解释场景，不含机械虚词夹具原文）。
+const LIVE_PRESETS = Object.freeze({
+  code: {
+    title: "Proxy failure with ERR_PROXY_114",
+    description: "Requests fail with ERR_PROXY_114 when rule R-114 is enabled.",
+    cutoff: "2021-03-01T00:00:00Z",
+    label: "代理错误码示例",
+  },
+  paraphrase: {
+    title: "Bookmarks pinned favorites gone after reopening browser",
+    description: "The pinned tab bar is empty and favorites vanish after restart; session restore no longer keeps them.",
+    cutoff: "2021-02-01T00:00:00Z",
+    label: "标签页改写示例",
+  },
+  vague: {
+    title: "Please check issue",
+    description: "Something happened earlier today.",
+    cutoff: "2021-07-01T00:00:00Z",
+    label: "信息不足示例",
+  },
+  empty: {
+    title: "Check earlier history",
+    description: "Testing a cutoff earlier than the first historical ticket.",
+    cutoff: "2020-01-01T00:00:00Z",
+    label: "无历史窗口示例",
+  },
+});
 
 const SOURCE_UI = Object.freeze({
   synthetic_fixture: {
@@ -199,6 +236,44 @@ function setSourceDescription(text) {
   }
 }
 
+function setViewMode(view, { scrollToPanel = false } = {}) {
+  const nextView = view === "tech" ? "tech" : "user";
+  state.view = nextView;
+  const isTech = nextView === "tech";
+  if (els.viewUser) {
+    els.viewUser.setAttribute("aria-pressed", isTech ? "false" : "true");
+  }
+  if (els.viewTech) {
+    els.viewTech.setAttribute("aria-pressed", isTech ? "true" : "false");
+  }
+  if (els.techShowcase) {
+    els.techShowcase.hidden = !isTech;
+  }
+  if (isTech && scrollToPanel && els.techShowcase) {
+    els.techShowcase.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  syncScriptJumpButtons();
+  announce(isTech ? "已切换到技术说明与面试演示视图。" : "已返回普通用户视图。");
+}
+
+function syncScriptJumpButtons() {
+  const buttons = document.querySelectorAll(".script-jump");
+  for (const button of buttons) {
+    button.hidden = state.mode !== "static" || state.integrityBlocked;
+  }
+}
+
+function syncHeroCta() {
+  if (!els.heroCta) {
+    return;
+  }
+  if (state.mode === "static") {
+    els.heroCta.textContent = "查看演示示例";
+  } else {
+    els.heroCta.textContent = "开始查重";
+  }
+}
+
 function applyLiveSource(payload) {
   const origin = classifyDataSource(payload);
   const copy = SOURCE_UI[origin] || SOURCE_UI.unknown;
@@ -225,6 +300,8 @@ function showProbeTimeout() {
   if (els.staticPanel) {
     els.staticPanel.hidden = true;
   }
+  syncHeroCta();
+  syncScriptJumpButtons();
   setRuntimeBadge("本机检索来源未确认", "unknown");
   setSourceDescription(SOURCE_UI.unknown.description);
   renderProduct(adaptErrorResult({ code: "timeout" }, { mode: "live", query: {} }));
@@ -285,6 +362,7 @@ function resetResults(promptText) {
   if (els.resultSummary) {
     els.resultSummary.hidden = true;
     els.resultSummary.textContent = "";
+    els.resultSummary.removeAttribute("data-tone");
   }
   if (els.matches) {
     els.matches.textContent = "";
@@ -305,6 +383,19 @@ function resetResults(promptText) {
   }
 }
 
+function summaryTone(product) {
+  if (product.status === "error") {
+    return "error";
+  }
+  if (product.evidence === "sufficient") {
+    return "ok";
+  }
+  if (product.evidence === "insufficient") {
+    return "warn";
+  }
+  return "neutral";
+}
+
 function evidenceBadgeClass(product) {
   if (product.status === "error") {
     return "badge-error";
@@ -323,6 +414,35 @@ function evidenceLabel(product) {
     return "无法完成";
   }
   return EVIDENCE_LABELS[product.evidence] || "未知";
+}
+
+function suggestionText(product) {
+  if (product.status === "error") {
+    return "建议：排查后重试";
+  }
+  if (product.status === "low_confidence") {
+    return "建议：暂不确定，请补充信息或人工核对";
+  }
+  if (product.status === "empty") {
+    return "建议：暂不确定，可调整时间或补充词项";
+  }
+  if (product.judgment === "duplicate") {
+    return "建议：优先核对是否关联为重复工单";
+  }
+  if (product.judgment === "similar") {
+    return "建议：核对关键差异后再决定是否关联";
+  }
+  return "建议：证据不足，暂不确定";
+}
+
+function matchStrength(match) {
+  if (match.evidence === "sufficient" && match.judgment === "duplicate") {
+    return { key: "strong", label: "强线索 · 优先核对", badgeClass: "badge-ok" };
+  }
+  if (match.evidence === "sufficient") {
+    return { key: "moderate", label: "相关线索 · 人工核对", badgeClass: "badge-accent" };
+  }
+  return { key: "weak", label: "弱线索 · 谨慎参考", badgeClass: "badge-warn" };
 }
 
 function createBadge(text, className) {
@@ -434,19 +554,25 @@ function selectStaticCase(caseId) {
   renderProduct(product);
 }
 
-function buildMatchCard(match, reviewable) {
+function buildMatchCard(match, reviewable, cutoff) {
+  const strength = matchStrength(match);
   const article = document.createElement("article");
   article.className = "match";
+  article.dataset.strength = strength.key;
   const headingId = `match-heading-${match.key}`;
   article.setAttribute("aria-labelledby", headingId);
 
+  const top = document.createElement("div");
+  top.className = "match-top";
   const heading = document.createElement("h3");
   heading.id = headingId;
   heading.textContent = `候选 ${match.position}：${match.title}`;
-  article.appendChild(heading);
+  top.appendChild(heading);
+  top.appendChild(createBadge(strength.label, strength.badgeClass));
+  article.appendChild(top);
 
   const badges = document.createElement("div");
-  badges.className = "badges";
+  badges.className = "badges match-badges";
   badges.appendChild(createBadge(
     EVIDENCE_LABELS[match.evidence] || "证据不足",
     match.evidence === "sufficient" ? "badge-ok" : "badge-warn",
@@ -462,10 +588,14 @@ function buildMatchCard(match, reviewable) {
   description.textContent = match.description;
   article.appendChild(description);
 
+  const evidenceBox = document.createElement("div");
+  evidenceBox.className = "evidence-box";
   const clueHeading = document.createElement("h4");
   clueHeading.className = "clue-heading";
-  clueHeading.textContent = "可由标题/描述核对的匹配线索";
-  article.appendChild(clueHeading);
+  clueHeading.textContent = "为何相似 · 可由标题/描述逐字核对的短证据";
+  evidenceBox.appendChild(clueHeading);
+
+  const codeClues = [];
   if (match.clues && match.clues.length > 0) {
     const clueList = document.createElement("ul");
     clueList.className = "clues";
@@ -476,6 +606,7 @@ function buildMatchCard(match, reviewable) {
       label.textContent = `${clue.label}：`;
       item.appendChild(label);
       if (clue.kind === "code") {
+        codeClues.push(clue.text);
         const code = document.createElement("code");
         code.textContent = clue.text;
         item.appendChild(code);
@@ -486,13 +617,25 @@ function buildMatchCard(match, reviewable) {
       }
       clueList.appendChild(item);
     }
-    article.appendChild(clueList);
+    evidenceBox.appendChild(clueList);
   } else {
     const none = document.createElement("p");
     none.className = "no-clues";
     none.textContent = "未发现可由标题/描述核对的明确匹配线索。";
-    article.appendChild(none);
+    evidenceBox.appendChild(none);
   }
+
+  const metaLine = document.createElement("p");
+  metaLine.className = "clue-meta-line";
+  const timePart = cutoff
+    ? `时间线索：严格早于 ${cutoff}`
+    : "时间线索：已按参考截止时间严格过滤";
+  const idPart = codeClues.length > 0
+    ? `标识/版本线索：命中 ${codeClues.join("、")}`
+    : "标识/版本线索：可见文本未命中共同错误码或版本号";
+  metaLine.textContent = `${timePart} · ${idPart}`;
+  evidenceBox.appendChild(metaLine);
+  article.appendChild(evidenceBox);
 
   const explanation = document.createElement("p");
   explanation.className = "match-explanation";
@@ -502,7 +645,7 @@ function buildMatchCard(match, reviewable) {
   if (reviewable) {
     const fieldset = document.createElement("fieldset");
     const legend = document.createElement("legend");
-    legend.textContent = "你的复核判定（仅此页面）";
+    legend.textContent = "你的复核判定（仅此页面，可随时修改）";
     fieldset.appendChild(legend);
     const options = document.createElement("div");
     options.className = "verdict-options";
@@ -548,6 +691,13 @@ function syncReviewUi() {
   const canReview = state.reviewable && matchCount > 0;
   const selected = state.review.size;
   const counts = countVerdicts();
+  if (els.reviewProgressLabel) {
+    els.reviewProgressLabel.textContent = canReview ? `${selected} / ${matchCount}` : "0 / 0";
+  }
+  if (els.reviewProgressBar) {
+    const percent = canReview && matchCount > 0 ? Math.round((selected / matchCount) * 100) : 0;
+    els.reviewProgressBar.style.width = `${percent}%`;
+  }
   if (els.completeReview) {
     els.completeReview.disabled = !canReview || selected === 0;
   }
@@ -620,6 +770,13 @@ function renderNextSteps(product) {
   }
 }
 
+function appendGroupDivider(container, text) {
+  const label = document.createElement("p");
+  label.className = "match-group-label";
+  label.textContent = text;
+  container.appendChild(label);
+}
+
 function renderProduct(product) {
   let safeProduct = product;
   if (!safeProduct || safeProduct.schema !== PRODUCT_SCHEMA) {
@@ -640,8 +797,11 @@ function renderProduct(product) {
     els.emptyPrompt.hidden = true;
   }
 
+  const cutoff = safeProduct.query && safeProduct.query.cutoff ? safeProduct.query.cutoff : "";
+
   if (els.resultSummary) {
     els.resultSummary.textContent = "";
+    els.resultSummary.dataset.tone = summaryTone(safeProduct);
     els.resultSummary.hidden = false;
     const head = document.createElement("div");
     head.className = "badges";
@@ -650,6 +810,7 @@ function renderProduct(product) {
       `初步判断：${VERDICT_LABELS[safeProduct.judgment] || "未知"}`,
       "badge-neutral",
     ));
+    head.appendChild(createBadge(suggestionText(safeProduct), "badge-accent"));
     els.resultSummary.appendChild(head);
     const heading = document.createElement("h3");
     heading.textContent = safeProduct.headline;
@@ -657,18 +818,45 @@ function renderProduct(product) {
     const message = document.createElement("p");
     message.textContent = safeProduct.message;
     els.resultSummary.appendChild(message);
-    if (safeProduct.query && safeProduct.query.cutoff) {
-      const cutoff = document.createElement("p");
-      cutoff.className = "hint";
-      cutoff.textContent = `参考截止时间：${safeProduct.query.cutoff}（只包含该时刻之前的历史）`;
-      els.resultSummary.appendChild(cutoff);
+
+    const meta = document.createElement("div");
+    meta.className = "summary-meta";
+    const countSpan = document.createElement("span");
+    const countStrong = document.createElement("strong");
+    countStrong.textContent = `${safeProduct.matches.length} 条`;
+    countSpan.textContent = "返回候选：";
+    countSpan.appendChild(countStrong);
+    meta.appendChild(countSpan);
+
+    if (cutoff) {
+      const cutoffSpan = document.createElement("span");
+      const cutoffStrong = document.createElement("strong");
+      cutoffStrong.textContent = cutoff;
+      cutoffSpan.textContent = "参考截止时间（严格早于）：";
+      cutoffSpan.appendChild(cutoffStrong);
+      meta.appendChild(cutoffSpan);
     }
+    els.resultSummary.appendChild(meta);
   }
 
   if (els.matches) {
     els.matches.textContent = "";
-    for (const match of safeProduct.matches) {
-      els.matches.appendChild(buildMatchCard(match, canReview));
+    const strongMatches = safeProduct.matches.filter((item) => item.evidence === "sufficient");
+    const weakMatches = safeProduct.matches.filter((item) => item.evidence !== "sufficient");
+    if (strongMatches.length > 0) {
+      appendGroupDivider(els.matches, `强/相关线索候选（${strongMatches.length} 条）· 建议优先核对`);
+      for (const match of strongMatches) {
+        els.matches.appendChild(buildMatchCard(match, canReview, cutoff));
+      }
+    }
+    if (weakMatches.length > 0) {
+      const dividerText = strongMatches.length > 0
+        ? `弱线索候选（${weakMatches.length} 条）· 线索有限，请谨慎参考`
+        : `待核对候选（${weakMatches.length} 条）· 证据不足，请人工核对`;
+      appendGroupDivider(els.matches, dividerText);
+      for (const match of weakMatches) {
+        els.matches.appendChild(buildMatchCard(match, canReview, cutoff));
+      }
     }
   }
 
@@ -737,6 +925,34 @@ async function submitLiveRequest(request) {
     }
   }
   renderProduct(product);
+}
+
+function applyLivePreset(presetKey) {
+  if (state.mode !== "live" || state.loading) {
+    return;
+  }
+  const preset = LIVE_PRESETS[presetKey];
+  if (!preset) {
+    return;
+  }
+  clearFormError();
+  clearAllFieldInvalid();
+  if (els.queryTitle) {
+    els.queryTitle.value = preset.title;
+  }
+  if (els.queryDescription) {
+    els.queryDescription.value = preset.description;
+  }
+  if (els.queryCutoff) {
+    els.queryCutoff.value = preset.cutoff;
+  }
+  if (els.timeDetails) {
+    els.timeDetails.open = preset.cutoff !== LIVE_DEFAULT_CUTOFF;
+  }
+  announce(`已填入“${preset.label}”，点击“查找相似工单”即可开始检索。`);
+  if (els.searchSubmit) {
+    els.searchSubmit.focus();
+  }
 }
 
 function resetLiveInputs() {
@@ -906,6 +1122,58 @@ function bindEvents() {
   if (els.completeReview) {
     els.completeReview.addEventListener("click", completeReview);
   }
+  if (els.viewUser) {
+    els.viewUser.addEventListener("click", () => setViewMode("user"));
+  }
+  if (els.viewTech) {
+    els.viewTech.addEventListener("click", () => setViewMode("tech", { scrollToPanel: true }));
+  }
+  if (els.techBack) {
+    els.techBack.addEventListener("click", () => {
+      setViewMode("user");
+      if (els.viewUser) {
+        els.viewUser.focus();
+      }
+    });
+  }
+  if (els.heroTechCta) {
+    els.heroTechCta.addEventListener("click", () => setViewMode("tech", { scrollToPanel: true }));
+  }
+  if (els.heroCta) {
+    els.heroCta.addEventListener("click", () => {
+      if (state.mode === "static" && !state.integrityBlocked) {
+        const activeBtn = state.caseButtons.get(state.currentCaseId);
+        if (activeBtn) {
+          activeBtn.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          activeBtn.focus();
+        }
+      } else if (els.queryTitle && !els.livePanel?.hidden) {
+        els.queryTitle.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        els.queryTitle.focus();
+      } else if (els.resultsHeading) {
+        els.resultsHeading.focus();
+      }
+    });
+  }
+  const presetButtons = document.querySelectorAll(".preset-chip");
+  for (const button of presetButtons) {
+    button.addEventListener("click", () => {
+      applyLivePreset(button.dataset.preset);
+    });
+  }
+  const jumpButtons = document.querySelectorAll(".script-jump");
+  for (const button of jumpButtons) {
+    button.addEventListener("click", () => {
+      const idx = Number(button.dataset.jumpCase);
+      if (Number.isInteger(idx) && state.cases[idx]) {
+        selectStaticCase(state.cases[idx].id);
+        if (els.resultsHeading) {
+          els.resultsHeading.scrollIntoView({ behavior: "smooth", block: "start" });
+          els.resultsHeading.focus({ preventScroll: true });
+        }
+      }
+    });
+  }
 }
 
 async function boot() {
@@ -933,12 +1201,14 @@ async function boot() {
     if (els.queryCutoff) {
       els.queryCutoff.value = LIVE_DEFAULT_CUTOFF;
     }
+    syncHeroCta();
+    syncScriptJumpButtons();
     state.source = createLiveClient({ baseUrl: siteBase(), onSource: applyLiveSource });
     if (els.globalLoading) {
       els.globalLoading.hidden = true;
     }
-    resetResults("输入标题和描述后开始查找，或展开“时间范围”调整参考截止时间。");
-    // 首次打开 live 工作台时把焦点放在表单首个输入控件，保持自然键盘顺序。
+    resetResults("输入标题和描述后开始查找，或点选左侧合成场景快速体验。");
+    // 首次打开 live 工作台时焦点放在表单首个输入控件，保持自然键盘顺序。
     if (els.queryTitle) {
       els.queryTitle.focus();
     }
@@ -952,6 +1222,7 @@ async function boot() {
     }
     return;
   }
+  syncHeroCta();
   setRuntimeBadge("正在校验静态示例…", "checking");
   if (els.livePanel) {
     els.livePanel.hidden = true;
@@ -968,6 +1239,7 @@ async function boot() {
     const loaded = await state.source.load();
     state.bundle = loaded.bundle;
     state.cases = loaded.bundle.cases;
+    syncScriptJumpButtons();
     setRuntimeBadge("静态合成回放（只读）", "synthetic_fixture");
     setSourceDescription(STATIC_SOURCE_DESCRIPTION);
     renderCasePicker();
@@ -981,6 +1253,7 @@ async function boot() {
     state.bundle = null;
     state.cases = [];
     state.currentCaseId = null;
+    syncScriptJumpButtons();
     if (els.casePicker) {
       els.casePicker.textContent = "";
     }

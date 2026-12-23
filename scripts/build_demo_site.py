@@ -68,6 +68,24 @@ def main(argv=None) -> int:
         action="store_true",
         help="只校验已提交的 bundle/manifest 与当前 live 检索逐字段一致，不写文件",
     )
+    parser.add_argument(
+        "--comparison-report",
+        type=Path,
+        default=None,
+        help="可选：绑定经严格校验的 validation paired comparison JSON（需匹配当前协议/基线/候选身份及 result_sha256）",
+    )
+    parser.add_argument(
+        "--expected-corpus-sha256",
+        type=str,
+        default=None,
+        help="可选：与 --comparison-report 一并核验的快照 corpus_sha256",
+    )
+    parser.add_argument(
+        "--expected-labels-sha256",
+        type=str,
+        default=None,
+        help="可选：与 --comparison-report 一并核验的 validation 标签 SHA-256",
+    )
     args = parser.parse_args(argv)
     try:
         if args.fixtures_dir is not None:
@@ -78,26 +96,45 @@ def main(argv=None) -> int:
         else:
             corpus = _default_corpus()
         if args.check:
+            if args.comparison_report is not None:
+                fresh = workbench.build_demo_bundle(corpus, retriever=args.retriever)
+                workbench.load_verified_comparison_metrics(
+                    args.comparison_report,
+                    expected_candidate_sha256=str(fresh["retrieval"]["candidate_sha256"]),
+                    expected_corpus_sha256=args.expected_corpus_sha256,
+                    expected_labels_sha256=args.expected_labels_sha256,
+                )
             return check_source_artifacts(corpus, args.retriever)
         if args.output_dir is not None:
             manifest = workbench.build_release_dir(
-                args.output_dir, corpus, retriever=args.retriever
+                args.output_dir,
+                corpus,
+                retriever=args.retriever,
+                comparison_report=args.comparison_report,
+                expected_corpus_sha256=args.expected_corpus_sha256,
+                expected_labels_sha256=args.expected_labels_sha256,
             )
             print(json.dumps({
                 "status": "built",
                 "output_dir": str(args.output_dir),
                 "synthetic_only": manifest["synthetic_only"],
                 "case_count": manifest["bundle"]["case_count"],
+                "evaluation_status": manifest["evaluation_metrics"]["status"],
                 "files": [entry["path"] for entry in manifest["files"]],
             }, ensure_ascii=True))
             return 0
         manifest = workbench.write_source_release(
-            corpus_path=corpus, retriever=args.retriever
+            corpus_path=corpus,
+            retriever=args.retriever,
+            comparison_report=args.comparison_report,
+            expected_corpus_sha256=args.expected_corpus_sha256,
+            expected_labels_sha256=args.expected_labels_sha256,
         )
         print(json.dumps({
             "status": "updated",
             "synthetic_only": manifest["synthetic_only"],
             "case_count": manifest["bundle"]["case_count"],
+            "evaluation_status": manifest["evaluation_metrics"]["status"],
             "files": [entry["path"] for entry in manifest["files"]],
         }, ensure_ascii=True))
         return 0

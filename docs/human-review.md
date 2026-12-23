@@ -7,9 +7,10 @@
 `qtf_char_tb_rrf_eq`（`candidate_sha256`
 `ea72b7a4524a5949325ca8e48033a3b89216be963fc45fea9f7f3a632c953538`），
 其身份通过 `retrieval_sha256` 绑定到 `issuelens/retrieval.py`、`replay.py`、
-`pipeline.py` 与候选定义源码。此前冻结的 validation 证据（macro Recall@20
-`0.5707` 对 BM25 `0.4268`）保持不变；**holdout 曾参与旧门禁阈值标定，存在历史污染，
-本阶段没有读取、运行或使用 holdout 调参**。
+`pipeline.py` 与候选定义源码。历史冻结 validation 实验记录使用旧 `protocol_sha256`
+（与当前冻结协议 hash 不匹配，且根目录 `reports/comparison_validation.json` 仅为
+BM25 自比 `delta=0`），**非当前版本验证，不得用于面试证明当前提升**；**holdout
+曾参与旧门禁阈值标定，存在历史污染，本阶段没有读取、运行或使用 holdout 调参**。
 
 **重要边界**：仓库中的 `benchmarks/human_review_fixture.jsonl` 是**合成的契约夹具**，
 不是真实人工标注，不能用于得出任何真实检索质量、标注质量或线上效果结论。本阶段也
