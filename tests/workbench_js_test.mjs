@@ -22,6 +22,11 @@ function checkEqual(actual, expected, message) {
   assert.deepStrictEqual(actual, expected, message);
 }
 
+function checkContractError(fn, message) {
+  assertions += 1;
+  assert.throws(fn, (error) => error instanceof ContractError && error.code === "bad_response", message);
+}
+
 async function settleWithin(promise, ms, label) {
   let timer = null;
   const guard = new Promise((_, reject) => {
@@ -48,6 +53,7 @@ const {
   adaptSearchResponse,
   adaptErrorResult,
   buildClues,
+  ContractError,
 } = await importWebModule("lib/contract.js");
 const {
   createStaticSource,
@@ -227,7 +233,7 @@ const expectedStatus = {
   "no-history": "empty",
 };
 const forbiddenProductStrings = [
-  "900003", "900002", "900109", "score", "retrieval_sha256", "candidate_sha256",
+  "score", "retrieval_sha256", "candidate_sha256",
   "candidate_count", "rrf", "qrels",
 ];
 for (const caseDef of bundle.cases) {
@@ -244,9 +250,21 @@ for (const caseDef of bundle.cases) {
   for (const match of product.matches) {
     checkEqual(
       Object.keys(match).sort(),
-      ["clues", "description", "evidence", "explanation", "judgment", "key", "position", "title"],
+      [
+        "clues", "createdUtc", "description", "evidence", "explanation", "judgment",
+        "key", "position", "source", "ticketId", "title",
+      ],
       `${caseDef.id} match keys`,
     );
+  }
+  for (let index = 0; index < product.matches.length; index += 1) {
+    const match = product.matches[index];
+    const rawResult = caseDef.response.results[index];
+    checkEqual(match.ticketId, rawResult.id, `${caseDef.id} match ${index + 1} business ticket id`);
+    checkEqual(match.createdUtc, rawResult.evidence.created_utc, `${caseDef.id} match ${index + 1} created time`);
+    checkEqual(match.source, rawResult.evidence.source, `${caseDef.id} match ${index + 1} source`);
+    check(match.createdUtc < caseDef.request.cutoff, `${caseDef.id} match ${index + 1} created before cutoff`);
+    check(/^\d{1,64}$/.test(match.ticketId), `${caseDef.id} match ${index + 1} business id only`);
   }
   const rendered = JSON.stringify(product);
   for (const forbidden of forbiddenProductStrings) {
@@ -284,7 +302,7 @@ for (const caseDef of bundle.cases) {
       checkEqual(match.judgment, "unknown", "low confidence match unknown");
     }
     check(product.message.includes("不能据此判定"), "low confidence wording avoids misleading verdict");
-    check(product.message.includes("泛词"), "low confidence wording explains generic-word caution");
+    check(!product.message.includes("泛词"), "low confidence wording drops generic-word tutorial copy");
     check(!JSON.stringify(product.nextSteps).includes("错误码"), "low confidence next steps avoid fixture-specific words");
     checkEqual(product.matches[0].clues.length, 0, "stopword-only query has no clues");
     check(!["duplicate", "similar", "irrelevant"].includes(product.judgment), "low confidence not misleading");
@@ -298,6 +316,61 @@ for (const caseDef of bundle.cases) {
     check(product.nextSteps.some((step) => step.kind === "next-case"), "static next steps");
   }
 }
+{
+  const base = {
+    status: "ok",
+    results: [{
+      rank: 1,
+      id: "900002",
+      score: 0.1,
+      evidence: {
+        title: "t",
+        snippet: "s",
+        created_utc: "2020-02-01T00:00:00Z",
+        source: "test_fixture",
+      },
+    }],
+  };
+  const missingId = {
+    ...base,
+    results: [{ ...base.results[0], id: "" }],
+  };
+  const missingCreated = {
+    ...base,
+    results: [{ ...base.results[0], evidence: { ...base.results[0].evidence, created_utc: "" } }],
+  };
+  const badCreated = {
+    ...base,
+    results: [{
+      ...base.results[0],
+      evidence: { ...base.results[0].evidence, created_utc: "2020-02-01 00:00:00" },
+    }],
+  };
+  const missingSource = {
+    ...base,
+    results: [{ ...base.results[0], evidence: { ...base.results[0].evidence, source: "" } }],
+  };
+  for (const [name, raw] of [
+    ["missing business ticket id", missingId],
+    ["missing candidate created time", missingCreated],
+    ["non-UTC candidate created time", badCreated],
+    ["missing candidate source", missingSource],
+  ]) {
+    checkContractError(
+      () => adaptSearchResponse(raw, { mode: "live", query: { title: "x", description: "", cutoff: LIVE_DEFAULT_CUTOFF } }),
+      `contract rejects ${name}`,
+    );
+  }
+  const verified = adaptSearchResponse(base, {
+    mode: "live",
+    query: { title: "x", description: "", cutoff: LIVE_DEFAULT_CUTOFF },
+  });
+  checkEqual(verified.matches[0].ticketId, "900002", "business ticket id reaches product match");
+  checkEqual(verified.matches[0].createdUtc, "2020-02-01T00:00:00Z", "created time reaches product match");
+  checkEqual(verified.matches[0].source, "test_fixture", "source reaches product match");
+  const serialized = JSON.stringify(verified);
+  check(!serialized.includes("score") && !serialized.includes("rank"), "rank and score remain hidden from product");
+}
 
 // no_matching_terms 状态同样保持未知且给出下一步。
 {
@@ -310,7 +383,7 @@ for (const caseDef of bundle.cases) {
   checkEqual(product.judgment, "unknown", "no_matching_terms judgment");
   checkEqual(product.evidence, "none", "no_matching_terms evidence");
   check(product.message.includes("无法判断"), "no_matching_terms message");
-  check(product.message.includes("泛词"), "no_matching_terms explains generic-word caution");
+  check(!product.message.includes("泛词"), "no_matching_terms drops generic-word tutorial copy");
   check(product.nextSteps.some((step) => step.kind === "focus-title"), "no_matching_terms next step");
 }
 {
@@ -355,7 +428,17 @@ function makeFetchStub(handler) {
 const liveBase = "http://live.test/app/";
 const okSearchResponse = {
   status: "ok",
-  results: [{ rank: 1, id: "900002", score: 0.1, evidence: { title: "t", snippet: "s" } }],
+  results: [{
+    rank: 1,
+    id: "900002",
+    score: 0.1,
+    evidence: {
+      title: "t",
+      snippet: "s",
+      created_utc: "2020-02-01T00:00:00Z",
+      source: "test_fixture",
+    },
+  }],
 };
 {
   const { fetchImpl, calls } = makeFetchStub((url, init) => {
@@ -452,6 +535,66 @@ const errorCases = [
     code: "network",
   },
 ];
+
+for (const [status, code] of [[409, "review_expired"], [409, "review_conflict"], [503, "review_unavailable"]]) {
+  const { fetchImpl, calls } = makeFetchStub(() =>
+    new Response(JSON.stringify({ error: code }), { status }));
+  const client = createLiveClient({ baseUrl: liveBase, fetchImpl, timeoutMs: 500 });
+  await assert.rejects(client.saveReview({ review_id: "r", decisions: [] }), { code });
+  checkEqual(new URL(calls[0].url).pathname, "/app/workbench/reviews", "review uses its own endpoint");
+}
+{
+  const datasetPayload = {
+    dataset_id: "a".repeat(64), dataset_name: "team_upload.jsonl",
+    data_origin: "custom_corpus", reports: 3,
+  };
+  const { fetchImpl, calls } = makeFetchStub((url, init = {}) => {
+    if (url === `${liveBase}workbench/datasets` && !init.method) {
+      return new Response(JSON.stringify({
+        current: { ...datasetPayload, dataset_name: "合成演示夹具", data_origin: "synthetic_fixture" },
+        initial: { ...datasetPayload, dataset_name: "合成演示夹具", data_origin: "synthetic_fixture" },
+        saved: [],
+      }), { status: 200 });
+    }
+    if (url === `${liveBase}workbench/dataset` && init.method === "POST") {
+      return new Response(JSON.stringify({ dataset: datasetPayload, local_reviews: true }), { status: 201 });
+    }
+    if (url === `${liveBase}workbench/dataset/select` && init.method === "POST") {
+      return new Response(JSON.stringify({ dataset: datasetPayload, local_reviews: true }), { status: 200 });
+    }
+    return new Response("unexpected", { status: 500 });
+  });
+  const client = createLiveClient({ baseUrl: liveBase, fetchImpl, timeoutMs: 500 });
+  const listed = await client.listDatasets();
+  checkEqual(listed.current.dataset_name, "合成演示夹具", "listDatasets returns current dataset");
+  const imported = await client.importDataset("team_upload.jsonl", '{"id":"1"}');
+  checkEqual(imported.dataset.dataset_name, "team_upload.jsonl", "importDataset returns imported dataset");
+  const selected = await client.selectDataset(datasetPayload.dataset_id);
+  checkEqual(selected.local_reviews, true, "selectDataset returns local review state");
+  checkEqual(
+    calls.map((call) => new URL(call.url).pathname),
+    ["/app/workbench/datasets", "/app/workbench/dataset", "/app/workbench/dataset/select"],
+    "dataset endpoints use local workbench paths",
+  );
+  checkEqual(JSON.parse(calls[1].init.body), {
+    filename: "team_upload.jsonl", content: '{"id":"1"}',
+  }, "importDataset posts filename and content");
+  checkEqual(JSON.parse(calls[2].init.body), { dataset_id: datasetPayload.dataset_id }, "selectDataset posts dataset id");
+}
+for (const [status, code] of [[400, "invalid_dataset"], [503, "dataset_unavailable"], [404, "dataset_not_found"]]) {
+  const { fetchImpl } = makeFetchStub(() =>
+    new Response(JSON.stringify({ error: code, detail: "DETAIL" }), { status }));
+  const client = createLiveClient({ baseUrl: liveBase, fetchImpl, timeoutMs: 500 });
+  const action = code === "dataset_not_found"
+    ? client.selectDataset("missing")
+    : client.importDataset("team.jsonl", "x");
+  await assert.rejects(action, (error) => {
+    checkEqual(error.code, code, `${code} error code`);
+    checkEqual(error.status, status, `${code} status`);
+    checkEqual(error.detail, "DETAIL", `${code} detail captured`);
+    return true;
+  });
+}
 for (const testCase of errorCases) {
   const calls = [];
   const fetchImpl = async (url, init) => {

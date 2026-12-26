@@ -1,0 +1,3 @@
+{"id":"1001","created_utc":"2024-01-05T09:00:00Z","title":"Proxy failure with ERR_PROXY_114","body":"After enabling the local proxy, every request fails with ERR_PROXY_114. Repro: 1) start dev server 2) open proxy settings 3) request /api/health."}
+{"id":"1002","created_utc":"2024-02-10T14:30:00Z","title":"Pinned tabs disappear after restart","body":"Pinned tabs are lost when the browser restarts."}
+{"id":"1003","created_utc":"2024-03-01T08:15:00Z","title":"Login page returns HTTP 502 after update","body":"Users see HTTP 502 on login after version 4.2.1 update."}

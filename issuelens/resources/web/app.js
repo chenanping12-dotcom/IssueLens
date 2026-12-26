@@ -4,7 +4,6 @@ import {
   PRODUCT_SCHEMA,
   VERDICTS,
   VERDICT_LABELS,
-  EVIDENCE_LABELS,
   LIVE_DEFAULT_CUTOFF,
   LIVE_DEFAULT_TOP_K,
   classifyDataSource,
@@ -14,21 +13,32 @@ import {
 
 const els = {
   runtimeBadge: document.getElementById("runtime-badge"),
-  viewUser: document.getElementById("view-user"),
-  viewTech: document.getElementById("view-tech"),
-  heroCta: document.getElementById("hero-cta"),
-  heroTechCta: document.getElementById("hero-tech-cta"),
-  techShowcase: document.getElementById("tech-showcase"),
-  techBack: document.getElementById("tech-back"),
+  historyToggle: document.getElementById("history-toggle"),
   globalLoading: document.getElementById("global-loading"),
   globalError: document.getElementById("global-error"),
   livePanel: document.getElementById("live-panel"),
+  datasetName: document.getElementById("dataset-name"),
+  datasetMeta: document.getElementById("dataset-meta"),
+  datasetToggle: document.getElementById("dataset-toggle"),
+  datasetPanel: document.getElementById("dataset-panel"),
+  datasetExample: document.getElementById("dataset-example"),
+  copyDatasetExample: document.getElementById("copy-dataset-example"),
+  datasetFile: document.getElementById("dataset-file"),
+  datasetImportButton: document.getElementById("dataset-import-button"),
+  datasetSelect: document.getElementById("dataset-select"),
+  datasetSelectButton: document.getElementById("dataset-select-button"),
+  datasetImportStatus: document.getElementById("dataset-import-status"),
+  demoPresets: document.getElementById("demo-presets"),
   staticPanel: document.getElementById("static-panel"),
   searchForm: document.getElementById("search-form"),
   queryTitle: document.getElementById("query-title"),
   queryDescription: document.getElementById("query-description"),
   queryCutoff: document.getElementById("query-cutoff"),
+  cutoffError: document.getElementById("cutoff-error"),
   timeDetails: document.getElementById("time-details"),
+  importButton: document.getElementById("import-button"),
+  importFile: document.getElementById("import-file"),
+  importStatus: document.getElementById("import-status"),
   formError: document.getElementById("form-error"),
   searchSubmit: document.getElementById("search-submit"),
   liveReset: document.getElementById("live-reset"),
@@ -45,6 +55,13 @@ const els = {
   completeReview: document.getElementById("complete-review"),
   reviewSummary: document.getElementById("review-summary"),
   reviewConfirmation: document.getElementById("review-confirmation"),
+  saveReview: document.getElementById("save-review"),
+  reviewSaveStatus: document.getElementById("review-save-status"),
+  reviewHistory: document.getElementById("review-history"),
+  refreshReviewHistory: document.getElementById("refresh-review-history"),
+  closeReviewHistory: document.getElementById("close-review-history"),
+  reviewHistoryStatus: document.getElementById("review-history-status"),
+  reviewHistoryList: document.getElementById("review-history-list"),
   nextSteps: document.getElementById("next-steps"),
   nextStepActions: document.getElementById("next-step-actions"),
   emptyPrompt: document.getElementById("empty-prompt"),
@@ -53,7 +70,6 @@ const els = {
 
 const state = {
   mode: null,
-  view: "user",
   source: null,
   bundle: null,
   cases: [],
@@ -64,12 +80,28 @@ const state = {
   review: new Map(),
   reviewable: false,
   reviewCompleted: false,
+  reviewId: null,
+  reviewSave: "idle",
+  localReviewsAvailable: false,
+  historyOpen: false,
   loading: false,
   integrityBlocked: false,
   lastProduct: null,
+  dataset: null,
+  lastSourceOrigin: "unknown",
+  datasetPanelOpen: false,
+  datasetBusy: false,
 };
 
 let probedHealth = null;
+let historyRequest = 0;
+let datasetRequest = 0;
+
+const MAX_IMPORT_BYTES = 16 * 1024;
+const IMPORT_EXTENSIONS = Object.freeze([".txt", ".md", ".text"]);
+const IMPORT_MIME_TYPES = Object.freeze(["text/plain", "text/markdown"]);
+const DATASET_MAX_BYTES = 2 * 1024 * 1024;
+const DATASET_EXTENSIONS = Object.freeze([".jsonl", ".ndjson", ".json", ".csv"]);
 
 // 本机 live 模式的快捷预填示例（均来自真实可解释场景，不含机械虚词夹具原文）。
 const LIVE_PRESETS = Object.freeze({
@@ -77,48 +109,62 @@ const LIVE_PRESETS = Object.freeze({
     title: "Proxy failure with ERR_PROXY_114",
     description: "Requests fail with ERR_PROXY_114 when rule R-114 is enabled.",
     cutoff: "2021-03-01T00:00:00Z",
-    label: "代理错误码示例",
+    label: "错误码",
   },
   paraphrase: {
     title: "Bookmarks pinned favorites gone after reopening browser",
     description: "The pinned tab bar is empty and favorites vanish after restart; session restore no longer keeps them.",
     cutoff: "2021-02-01T00:00:00Z",
-    label: "标签页改写示例",
+    label: "同义改写",
+  },
+  cutoff: {
+    title: "Pinned tabs lost after restart",
+    description: "Pinned tabs are lost when the browser restarts.",
+    cutoff: "2021-05-01T00:00:00Z",
+    label: "时间截止",
   },
   vague: {
     title: "Please check issue",
     description: "Something happened earlier today.",
     cutoff: "2021-07-01T00:00:00Z",
-    label: "信息不足示例",
+    label: "线索不足",
   },
   empty: {
     title: "Check earlier history",
     description: "Testing a cutoff earlier than the first historical ticket.",
     cutoff: "2020-01-01T00:00:00Z",
-    label: "无历史窗口示例",
+    label: "无历史窗口",
   },
 });
 
 const SOURCE_UI = Object.freeze({
   synthetic_fixture: {
-    badge: "本机实时检索（合成夹具）",
-    description: "当前本机 live 模式挂载的是 canonical 合成夹具，仅用于合成演示，不是真实工单、真实用户数据或真实标注；输入只发往本机检索服务，不保存、不导出。",
+    badge: "本机实时 · 合成演示数据",
+    description: "本机实时模式使用合成演示数据检索你填写的工单；静态演示只提供固定 5 个只读示例。",
   },
   custom_corpus: {
-    badge: "本机实时检索（自定义语料）",
-    description: "当前本机 live 模式挂载的是自定义语料，属于非公开演示数据；该来源不具备公开演示资格，也不能据此生成公开静态示例包。输入与结果仅在本机展示，不保存、不导出。",
+    badge: "本机实时 · 自定义语料",
+    description: "本机实时模式使用你导入的本地工单数据集检索；静态演示只提供固定 5 个只读示例，不会读取这些工单。",
   },
   local_real: {
-    badge: "本机实时检索（本地真实数据）",
-    description: "当前本机 live 模式挂载的是本地真实语料，该来源不具备公开演示资格，也不能生成公开静态示例包；输入与结果仅在本机处理，不上传、不保存、不导出。",
+    badge: "本机实时 · 本地真实语料",
+    description: "本机实时模式使用本地真实语料检索你填写的工单；静态演示只提供固定 5 个只读示例。",
   },
   unknown: {
-    badge: "本机实时检索（来源未确认）",
-    description: "当前本机 live 模式的语料来源尚未确认；为避免误导，页面不将该来源视为公开演示数据，也不能生成公开静态示例包。",
+    badge: "本机实时 · 来源未确认",
+    description: "本机实时模式的语料来源尚未确认；静态演示只提供固定 5 个只读示例。",
   },
 });
 
-const STATIC_SOURCE_DESCRIPTION = "静态站点只展示随发布清单提供的固定 5 个只读合成回放示例，不提供自由输入，也不包含真实工单文本、真实标签、私有报告或任何导入能力；回放数据已通过发布清单与 canonical 合成夹具哈希校验。";
+const DATASET_ORIGIN_LABELS = Object.freeze({
+  synthetic_fixture: "合成演示数据",
+  custom_corpus: "自定义本地工单",
+  local_real: "本地真实语料",
+  unknown: "来源未确认",
+});
+
+const STATIC_SOURCE_DESCRIPTION = "静态演示只提供固定 5 个只读示例，不支持自由输入、导入数据集或保存复核；本机实时模式才会检索你填写的工单。";
+const STATIC_SOURCE_BADGE = "静态合成回放（只读）";
 
 function siteBase() {
   return new URL("./", document.baseURI || window.location.href);
@@ -152,7 +198,7 @@ async function probeHealth(timeoutMs = 1500) {
     }, timeoutMs);
   });
   // 单一超时覆盖 fetch 头部、response.json() 响应体流与 CORS 失败路径；
-  // 不能在 fetch resolve 后提前清 timer，否则响应头到了而 body 挂住时会无限 loading。
+  // 不能在 fetch resolve 后提前清 timer，否则响应头到了而 body 挂住时会无限加载。
   const operation = (async () => {
     let response;
     try {
@@ -216,7 +262,7 @@ async function detectMode() {
     return "live";
   }
   if (probe.kind === "timeout") {
-    // 非回环来源的 /health 已返回头但 body 挂住：不能继续无限 loading，也不能
+    // 非回环来源的 /health 已返回头但 body 挂住：不能继续无限加载，也不能
     // 静默把未知来源当作静态合成回放，明确提示超时并提供重试。
     return "probe_timeout";
   }
@@ -236,50 +282,415 @@ function setSourceDescription(text) {
   }
 }
 
-function setViewMode(view, { scrollToPanel = false } = {}) {
-  const nextView = view === "tech" ? "tech" : "user";
-  state.view = nextView;
-  const isTech = nextView === "tech";
-  if (els.viewUser) {
-    els.viewUser.setAttribute("aria-pressed", isTech ? "false" : "true");
+function normalizeDatasetInfo(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
   }
-  if (els.viewTech) {
-    els.viewTech.setAttribute("aria-pressed", isTech ? "true" : "false");
-  }
-  if (els.techShowcase) {
-    els.techShowcase.hidden = !isTech;
-  }
-  if (isTech && scrollToPanel && els.techShowcase) {
-    els.techShowcase.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-  syncScriptJumpButtons();
-  announce(isTech ? "已切换到技术说明与面试演示视图。" : "已返回普通用户视图。");
+  const origin = typeof raw.data_origin === "string"
+    && Object.prototype.hasOwnProperty.call(DATASET_ORIGIN_LABELS, raw.data_origin)
+    ? raw.data_origin
+    : "unknown";
+  const reports = Number.isInteger(raw.reports) && raw.reports >= 0 ? raw.reports : null;
+  return {
+    dataset_id: typeof raw.dataset_id === "string" ? raw.dataset_id : null,
+    dataset_name: typeof raw.dataset_name === "string" && raw.dataset_name.trim()
+      ? raw.dataset_name.trim()
+      : null,
+    data_origin: origin,
+    reports,
+    time_min: typeof raw.time_min === "string" ? raw.time_min : null,
+    time_max: typeof raw.time_max === "string" ? raw.time_max : null,
+  };
 }
 
-function syncScriptJumpButtons() {
-  const buttons = document.querySelectorAll(".script-jump");
-  for (const button of buttons) {
-    button.hidden = state.mode !== "static" || state.integrityBlocked;
-  }
-}
-
-function syncHeroCta() {
-  if (!els.heroCta) {
+function renderDatasetInfo() {
+  if (!els.datasetName || !els.datasetMeta) {
     return;
   }
-  if (state.mode === "static") {
-    els.heroCta.textContent = "查看演示示例";
-  } else {
-    els.heroCta.textContent = "开始查重";
+  const dataset = state.dataset;
+  const origin = dataset?.data_origin || state.lastSourceOrigin || "unknown";
+  const originLabel = DATASET_ORIGIN_LABELS[origin] || DATASET_ORIGIN_LABELS.unknown;
+  const name = dataset?.dataset_name
+    || (origin === "synthetic_fixture" ? "合成演示数据" : "本机当前数据集");
+  els.datasetName.textContent = name;
+  const parts = [];
+  if (dataset && typeof dataset.reports === "number") {
+    parts.push(`${dataset.reports} 条历史工单`);
   }
+  if (dataset?.time_min && dataset?.time_max) {
+    parts.push(`时间边界 ${dataset.time_min} 至 ${dataset.time_max}（UTC）`);
+  }
+  parts.push(`来源：${originLabel}`);
+  parts.push(state.localReviewsAvailable ? "复核与当前数据集绑定" : "本机复核未启用");
+  els.datasetMeta.textContent = parts.join(" · ");
+
+  const toolsEnabled = state.localReviewsAvailable && state.mode === "live";
+  if (els.datasetToggle) {
+    els.datasetToggle.hidden = !toolsEnabled;
+    if (!toolsEnabled) {
+      els.datasetToggle.setAttribute("aria-expanded", "false");
+    }
+  }
+  if (!toolsEnabled && state.datasetPanelOpen) {
+    state.datasetPanelOpen = false;
+    datasetRequest += 1;
+    if (els.datasetPanel) {
+      els.datasetPanel.hidden = true;
+    }
+  }
+}
+
+function setDatasetStatus(text, tone = "") {
+  if (!els.datasetImportStatus) {
+    return;
+  }
+  els.datasetImportStatus.textContent = text;
+  if (tone) {
+    els.datasetImportStatus.dataset.tone = tone;
+  } else {
+    els.datasetImportStatus.removeAttribute("data-tone");
+  }
+}
+
+function datasetErrorMessage(error, action = "操作") {
+  const code = error && typeof error.code === "string" ? error.code : "";
+  const detail = error && typeof error.detail === "string" ? error.detail.trim().slice(0, 300) : "";
+  if (code === "invalid_dataset") {
+    return detail ? `${action}失败：${detail}` : `${action}失败：本地工单数据集不符合要求，请按示例修正后重试。`;
+  }
+  if (code === "payload_too_large") {
+    return `${action}失败：文件或请求过大，请确认工单文件不超过 2 MB。`;
+  }
+  if (code === "dataset_unavailable") {
+    return `${action}失败：本机数据集存储暂不可用，请检查应用数据目录后重试。`;
+  }
+  if (code === "dataset_not_found") {
+    return `${action}失败：未找到该本地数据集，请重新选择或导入。`;
+  }
+  if (code === "timeout" || code === "network") {
+    return `${action}失败：未收到本机服务确认，请确认工作台仍在运行后重试。`;
+  }
+  return `${action}失败：本机数据集暂不可用，请稍后重试。`;
+}
+
+function syncDatasetControls() {
+  const locked = state.datasetBusy || state.loading;
+  const hasOptions = Boolean(els.datasetSelect && els.datasetSelect.options.length
+    && !els.datasetSelect.options[0].disabled);
+  for (const control of [els.datasetToggle, els.datasetImportButton, els.datasetFile]) {
+    if (control) {
+      control.disabled = locked;
+    }
+  }
+  if (els.datasetSelect) {
+    els.datasetSelect.disabled = locked || !hasOptions;
+  }
+  if (els.datasetSelectButton) {
+    els.datasetSelectButton.disabled = locked || !hasOptions || !els.datasetSelect?.value;
+  }
+}
+
+function setDatasetBusy(busy) {
+  state.datasetBusy = Boolean(busy);
+  for (const control of [els.searchSubmit, els.liveReset, els.importButton]) {
+    if (control) {
+      control.disabled = state.datasetBusy || state.loading;
+    }
+  }
+  syncDatasetControls();
+}
+
+function setDatasetPanel(open) {
+  const next = Boolean(open) && state.localReviewsAvailable && state.mode === "live";
+  state.datasetPanelOpen = next;
+  if (els.datasetPanel) {
+    els.datasetPanel.hidden = !next;
+  }
+  if (els.datasetToggle) {
+    els.datasetToggle.setAttribute("aria-expanded", next ? "true" : "false");
+  }
+  if (next) {
+    setDatasetStatus("");
+    // 打开面板时先清空旧选项，避免刷新完成前的旧列表覆盖新选择。
+    if (els.datasetSelect) {
+      els.datasetSelect.textContent = "";
+    }
+    syncDatasetControls();
+    void refreshDatasetChoices();
+  } else {
+    datasetRequest += 1;
+  }
+  syncDatasetControls();
+}
+
+function datasetOption(dataset, prefix) {
+  if (!dataset || typeof dataset.dataset_id !== "string" || !dataset.dataset_id) {
+    return null;
+  }
+  const name = typeof dataset.dataset_name === "string" && dataset.dataset_name
+    ? dataset.dataset_name
+    : "未命名数据集";
+  const reports = Number.isInteger(dataset.reports) ? `（${dataset.reports} 条）` : "";
+  return {
+    value: dataset.dataset_id,
+    label: `${prefix}${name}${reports}`,
+  };
+}
+
+async function refreshDatasetChoices() {
+  if (!state.localReviewsAvailable || !state.source || state.mode !== "live") {
+    return;
+  }
+  const request = ++datasetRequest;
+  try {
+    const payload = await state.source.listDatasets();
+    if (request !== datasetRequest) {
+      return;
+    }
+    const seen = new Set();
+    const options = [];
+    const add = (dataset, prefix) => {
+      const option = datasetOption(dataset, prefix);
+      if (!option || seen.has(option.value)) {
+        return;
+      }
+      seen.add(option.value);
+      options.push(option);
+    };
+    add(payload?.initial, "初始数据集：");
+    for (const saved of Array.isArray(payload?.saved) ? payload.saved : []) {
+      add(saved, "已保存：");
+    }
+    add(payload?.current, "当前：");
+    if (els.datasetSelect) {
+      els.datasetSelect.textContent = "";
+      if (options.length === 0) {
+        const empty = document.createElement("option");
+        empty.value = "";
+        empty.textContent = "没有可切换的数据集";
+        empty.disabled = true;
+        empty.selected = true;
+        els.datasetSelect.appendChild(empty);
+      } else {
+        for (const option of options) {
+          const node = document.createElement("option");
+          node.value = option.value;
+          node.textContent = option.label;
+          els.datasetSelect.appendChild(node);
+        }
+        const currentId = payload?.current?.dataset_id || state.dataset?.dataset_id || "";
+        if (currentId && seen.has(currentId)) {
+          els.datasetSelect.value = currentId;
+        } else {
+          els.datasetSelect.value = options[0].value;
+        }
+      }
+    }
+    if (payload?.current) {
+      state.dataset = normalizeDatasetInfo(payload.current);
+      if (state.dataset?.data_origin) {
+        state.lastSourceOrigin = state.dataset.data_origin;
+      }
+      renderDatasetInfo();
+    }
+  } catch (error) {
+    if (request === datasetRequest) {
+      setDatasetStatus("无法读取已保存的数据集，请稍后重试。", "error");
+    }
+  } finally {
+    if (request === datasetRequest) {
+      syncDatasetControls();
+    }
+  }
+}
+
+async function activateDataset(payload, successMessage) {
+  if (payload?.dataset) {
+    state.dataset = normalizeDatasetInfo(payload.dataset);
+    if (state.dataset?.data_origin) {
+      state.lastSourceOrigin = state.dataset.data_origin;
+    }
+  }
+  if (payload?.local_reviews === true) {
+    state.localReviewsAvailable = true;
+    if (els.historyToggle) {
+      els.historyToggle.hidden = false;
+    }
+  }
+  renderDatasetInfo();
+  try {
+    await state.source.health();
+  } catch (error) {
+    // health 刷新失败时，按本次导入/切换响应更新来源展示，避免保留旧来源标签。
+    const origin = state.dataset?.data_origin || "unknown";
+    if (origin === "synthetic_fixture") {
+      applyLiveSource({
+        service: "issuelens-query",
+        data_origin: origin,
+        synthetic: true,
+        public_demo_eligible: true,
+        local_reviews: payload?.local_reviews === true,
+        dataset: state.dataset,
+      });
+    } else if (origin === "custom_corpus" || origin === "local_real") {
+      applyLiveSource({
+        service: "issuelens-query",
+        data_origin: origin,
+        synthetic: false,
+        public_demo_eligible: false,
+        local_reviews: payload?.local_reviews === true,
+        dataset: state.dataset,
+      });
+    } else {
+      applyLiveSource(null);
+    }
+  }
+  setDatasetPanel(false);
+  if (state.historyOpen) {
+    setHistoryOpen(false);
+  }
+  state.lastRequest = null;
+  state.lastQuery = null;
+  if (els.resultsRegion) {
+    els.resultsRegion.setAttribute("aria-busy", "false");
+  }
+  resetResults(successMessage);
+  setDatasetStatus(successMessage, "ok");
+  announce(successMessage);
+  if (els.queryTitle) {
+    els.queryTitle.focus();
+  }
+}
+
+function datasetAllowedFile(file) {
+  const name = String(file?.name || "").toLowerCase();
+  return DATASET_EXTENSIONS.some((extension) => name.endsWith(extension));
+}
+
+async function handleDatasetImportFile() {
+  const file = els.datasetFile?.files && els.datasetFile.files[0];
+  if (!file) {
+    return;
+  }
+  if (state.mode !== "live" || state.loading || state.datasetBusy) {
+    els.datasetFile.value = "";
+    return;
+  }
+  if (!datasetAllowedFile(file)) {
+    setDatasetStatus("仅支持 .jsonl / .json / .csv 工单文件。", "error");
+    els.datasetFile.value = "";
+    return;
+  }
+  if (typeof file.size === "number" && file.size > DATASET_MAX_BYTES) {
+    setDatasetStatus("文件超过 2 MB 上限，请拆分或精简后再导入。", "error");
+    els.datasetFile.value = "";
+    return;
+  }
+  setDatasetBusy(true);
+  setDatasetStatus("正在读取并导入本地数据集…");
+  try {
+    const content = await file.text();
+    setDatasetStatus("正在校验并建立检索索引…");
+    const payload = await state.source.importDataset(file.name, content);
+    const name = payload?.dataset?.dataset_name || file.name || "本地数据集";
+    await activateDataset(payload, `已导入并切换到数据集“${name}”，复核记录将与该数据集绑定。`);
+  } catch (error) {
+    setDatasetStatus(datasetErrorMessage(error, "导入"), "error");
+  } finally {
+    els.datasetFile.value = "";
+    setDatasetBusy(false);
+  }
+}
+
+async function handleDatasetSelect() {
+  if (state.mode !== "live" || state.loading || state.datasetBusy) {
+    return;
+  }
+  const datasetId = els.datasetSelect?.value || "";
+  if (!datasetId) {
+    setDatasetStatus("请先选择要切换的数据集。", "error");
+    return;
+  }
+  setDatasetBusy(true);
+  setDatasetStatus("正在切换数据集…");
+  try {
+    const payload = await state.source.selectDataset(datasetId);
+    const name = payload?.dataset?.dataset_name || "本地数据集";
+    await activateDataset(payload, `已切换到数据集“${name}”，复核历史仅显示该数据集保存的记录。`);
+  } catch (error) {
+    setDatasetStatus(datasetErrorMessage(error, "切换"), "error");
+  } finally {
+    setDatasetBusy(false);
+  }
+}
+
+async function copyDatasetExample() {
+  const text = els.datasetExample?.textContent || "";
+  if (!text) {
+    return;
+  }
+  const clip = typeof navigator !== "undefined" && navigator.clipboard
+    && typeof navigator.clipboard.writeText === "function"
+    ? navigator.clipboard : null;
+  if (clip) {
+    try {
+      await clip.writeText(text);
+      setDatasetStatus("示例已复制，可保存为 .jsonl 文件后导入。", "ok");
+      return;
+    } catch (error) {
+      // 剪贴板权限不可用时退回选中文本，由用户手动复制。
+    }
+  }
+  try {
+    const selection = window.getSelection?.();
+    if (selection && document.createRange && els.datasetExample) {
+      const range = document.createRange();
+      range.selectNodeContents(els.datasetExample);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      setDatasetStatus("已选中示例文本，请按 Ctrl+C 复制。", "ok");
+      return;
+    }
+  } catch (error) {
+    // 选择文本失败时仍提供手动复制提示。
+  }
+  setDatasetStatus("请手动选择上方示例文本复制。", "");
 }
 
 function applyLiveSource(payload) {
   const origin = classifyDataSource(payload);
-  const copy = SOURCE_UI[origin] || SOURCE_UI.unknown;
   const resolvedOrigin = Object.prototype.hasOwnProperty.call(SOURCE_UI, origin) ? origin : "unknown";
+  state.lastSourceOrigin = resolvedOrigin;
+  state.dataset = normalizeDatasetInfo(payload?.dataset);
+  const copy = SOURCE_UI[resolvedOrigin];
   setRuntimeBadge(copy.badge, resolvedOrigin);
   setSourceDescription(copy.description);
+  els.demoPresets.hidden = resolvedOrigin !== "synthetic_fixture";
+  const historyEnabled = payload?.local_reviews === true
+    && isLoopbackHost(window.location.hostname);
+  state.localReviewsAvailable = historyEnabled;
+  if (els.historyToggle) {
+    els.historyToggle.hidden = !historyEnabled;
+  }
+  if (!historyEnabled) {
+    state.historyOpen = false;
+    historyRequest += 1;
+    if (els.reviewHistory) {
+      els.reviewHistory.hidden = true;
+    }
+    if (els.historyToggle) {
+      els.historyToggle.setAttribute("aria-expanded", "false");
+      els.historyToggle.textContent = "复核历史";
+    }
+    if (els.reviewHistoryList) {
+      els.reviewHistoryList.textContent = "";
+    }
+    if (els.reviewHistoryStatus) {
+      els.reviewHistoryStatus.textContent = "";
+    }
+  }
+  renderDatasetInfo();
+  syncReviewUi();
 }
 
 function showProbeTimeout() {
@@ -287,6 +698,9 @@ function showProbeTimeout() {
   state.loading = false;
   state.lastRequest = null;
   state.lastQuery = null;
+  state.localReviewsAvailable = false;
+  state.historyOpen = false;
+  historyRequest += 1;
   if (els.globalLoading) {
     els.globalLoading.hidden = true;
   }
@@ -300,10 +714,14 @@ function showProbeTimeout() {
   if (els.staticPanel) {
     els.staticPanel.hidden = true;
   }
-  syncHeroCta();
-  syncScriptJumpButtons();
-  setRuntimeBadge("本机检索来源未确认", "unknown");
-  setSourceDescription(SOURCE_UI.unknown.description);
+  if (els.historyToggle) {
+    els.historyToggle.hidden = true;
+  }
+  if (els.reviewHistory) {
+    els.reviewHistory.hidden = true;
+  }
+  setRuntimeBadge("检索来源未确认", "unknown");
+  setSourceDescription("本机检索服务超时，尚未确认语料来源。");
   renderProduct(adaptErrorResult({ code: "timeout" }, { mode: "live", query: {} }));
   if (els.resultsHeading) {
     els.resultsHeading.focus({ preventScroll: true });
@@ -346,6 +764,7 @@ function clearAllFieldInvalid() {
   for (const field of [els.queryTitle, els.queryDescription, els.queryCutoff]) {
     clearFieldInvalid(field);
   }
+  clearCutoffError();
 }
 
 function markFieldInvalid(field) {
@@ -354,9 +773,85 @@ function markFieldInvalid(field) {
   }
 }
 
+const CUTOFF_INPUT_RE = /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?(?:Z|z|\+00:00)$/;
+
+function daysInMonth(year, month) {
+  if (month === 2) {
+    return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28;
+  }
+  return [4, 6, 9, 11].includes(month) ? 30 : 31;
+}
+
+// 与后端 _parse_cutoff 保持相同的主要边界：必填、UTC 时区、合法日期与最多 6 位小数秒。
+function validateCutoffInput(value) {
+  const text = (value || "").trim();
+  if (!text) {
+    return "请填写参考截止时间（UTC）。";
+  }
+  const match = CUTOFF_INPUT_RE.exec(text);
+  if (!match) {
+    return "参考截止时间需为带 UTC 时区的 ISO 时间，例如 2021-07-01T00:00:00Z。";
+  }
+  const [year, month, day, hour, minute, second] = [
+    Number(match[1]),
+    Number(match[2]),
+    Number(match[3]),
+    Number(match[4]),
+    Number(match[5]),
+    match[6] === undefined ? 0 : Number(match[6]),
+  ];
+  const validDate = year >= 1
+    && month >= 1 && month <= 12
+    && day >= 1 && day <= daysInMonth(year, month);
+  const validTime = hour <= 23 && minute <= 59 && second <= 59;
+  if (!validDate || !validTime) {
+    return "参考截止时间不是有效的 UTC 时间，请检查日期与时分秒（例如 2021-07-01T00:00:00Z）。";
+  }
+  return "";
+}
+
+function clearCutoffError() {
+  if (els.cutoffError) {
+    els.cutoffError.textContent = "";
+    els.cutoffError.hidden = true;
+  }
+  if (els.queryCutoff) {
+    els.queryCutoff.removeAttribute("aria-invalid");
+  }
+}
+
+function showCutoffError(message) {
+  if (els.cutoffError) {
+    els.cutoffError.textContent = message;
+    els.cutoffError.hidden = false;
+  }
+  if (els.timeDetails) {
+    els.timeDetails.open = true;
+  }
+  markFieldInvalid(els.queryCutoff);
+  if (els.queryCutoff) {
+    els.queryCutoff.focus();
+  }
+}
+
+function setImportStatus(text, tone = "") {
+  if (!els.importStatus) {
+    return;
+  }
+  els.importStatus.textContent = text;
+  if (tone) {
+    els.importStatus.dataset.tone = tone;
+  } else {
+    els.importStatus.removeAttribute("data-tone");
+  }
+}
+
 function resetResults(promptText) {
   state.review = new Map();
   state.reviewCompleted = false;
+  state.reviewId = null;
+  state.reviewSave = "idle";
+  els.reviewSaveStatus.textContent = "";
   state.reviewable = false;
   state.lastProduct = null;
   if (els.resultSummary) {
@@ -383,75 +878,6 @@ function resetResults(promptText) {
   }
 }
 
-function summaryTone(product) {
-  if (product.status === "error") {
-    return "error";
-  }
-  if (product.evidence === "sufficient") {
-    return "ok";
-  }
-  if (product.evidence === "insufficient") {
-    return "warn";
-  }
-  return "neutral";
-}
-
-function evidenceBadgeClass(product) {
-  if (product.status === "error") {
-    return "badge-error";
-  }
-  if (product.evidence === "sufficient") {
-    return "badge-ok";
-  }
-  if (product.evidence === "insufficient") {
-    return "badge-warn";
-  }
-  return "badge-neutral";
-}
-
-function evidenceLabel(product) {
-  if (product.status === "error") {
-    return "无法完成";
-  }
-  return EVIDENCE_LABELS[product.evidence] || "未知";
-}
-
-function suggestionText(product) {
-  if (product.status === "error") {
-    return "建议：排查后重试";
-  }
-  if (product.status === "low_confidence") {
-    return "建议：暂不确定，请补充信息或人工核对";
-  }
-  if (product.status === "empty") {
-    return "建议：暂不确定，可调整时间或补充词项";
-  }
-  if (product.judgment === "duplicate") {
-    return "建议：优先核对是否关联为重复工单";
-  }
-  if (product.judgment === "similar") {
-    return "建议：核对关键差异后再决定是否关联";
-  }
-  return "建议：证据不足，暂不确定";
-}
-
-function matchStrength(match) {
-  if (match.evidence === "sufficient" && match.judgment === "duplicate") {
-    return { key: "strong", label: "强线索 · 优先核对", badgeClass: "badge-ok" };
-  }
-  if (match.evidence === "sufficient") {
-    return { key: "moderate", label: "相关线索 · 人工核对", badgeClass: "badge-accent" };
-  }
-  return { key: "weak", label: "弱线索 · 谨慎参考", badgeClass: "badge-warn" };
-}
-
-function createBadge(text, className) {
-  const span = document.createElement("span");
-  span.className = `badge ${className}`;
-  span.textContent = text;
-  return span;
-}
-
 function renderStaticQuery(caseDef) {
   if (!els.staticQuery) {
     return;
@@ -463,7 +889,7 @@ function renderStaticQuery(caseDef) {
   const displayRequest = caseDef.display_request || caseDef.request;
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "当前只读示例";
+  hint.textContent = "固定示例";
   const heading = document.createElement("h3");
   heading.textContent = caseDef.label;
   const description = document.createElement("p");
@@ -472,16 +898,16 @@ function renderStaticQuery(caseDef) {
   const rows = [
     ["标题", displayRequest.title],
     ["描述", displayRequest.body || "（无描述）"],
-    ["参考截止时间", caseDef.request.cutoff],
+    ["参考时间", `早于 ${caseDef.request.cutoff}`],
   ];
   for (const [term, value] of rows) {
     const dt = document.createElement("dt");
     dt.textContent = term;
     const dd = document.createElement("dd");
-    if (term === "参考截止时间") {
+    if (term === "参考时间") {
       const time = document.createElement("time");
-      time.dateTime = String(value);
-      time.textContent = String(value);
+      time.dateTime = String(caseDef.request.cutoff);
+      time.textContent = String(caseDef.request.cutoff);
       dd.appendChild(time);
     } else {
       dd.textContent = String(value);
@@ -554,11 +980,25 @@ function selectStaticCase(caseId) {
   renderProduct(product);
 }
 
+function appendMatchMeta(meta, label, value) {
+  const pair = document.createElement("div");
+  pair.className = "match-meta-item";
+  const term = document.createElement("dt");
+  term.textContent = label;
+  const detail = document.createElement("dd");
+  if (typeof value === "string") {
+    detail.textContent = value;
+  } else {
+    detail.appendChild(value);
+  }
+  pair.appendChild(term);
+  pair.appendChild(detail);
+  meta.appendChild(pair);
+}
+
 function buildMatchCard(match, reviewable, cutoff) {
-  const strength = matchStrength(match);
   const article = document.createElement("article");
   article.className = "match";
-  article.dataset.strength = strength.key;
   const headingId = `match-heading-${match.key}`;
   article.setAttribute("aria-labelledby", headingId);
 
@@ -568,20 +1008,32 @@ function buildMatchCard(match, reviewable, cutoff) {
   heading.id = headingId;
   heading.textContent = `候选 ${match.position}：${match.title}`;
   top.appendChild(heading);
-  top.appendChild(createBadge(strength.label, strength.badgeClass));
   article.appendChild(top);
 
-  const badges = document.createElement("div");
-  badges.className = "badges match-badges";
-  badges.appendChild(createBadge(
-    EVIDENCE_LABELS[match.evidence] || "证据不足",
-    match.evidence === "sufficient" ? "badge-ok" : "badge-warn",
-  ));
-  badges.appendChild(createBadge(
-    `初步判断：${VERDICT_LABELS[match.judgment] || "未知"}`,
-    "badge-neutral",
-  ));
-  article.appendChild(badges);
+  const meta = document.createElement("dl");
+  meta.className = "match-meta";
+  appendMatchMeta(meta, "工单编号", match.ticketId);
+  appendMatchMeta(meta, "来源", match.source);
+  const created = document.createElement("time");
+  created.dateTime = match.createdUtc;
+  created.textContent = match.createdUtc;
+  appendMatchMeta(meta, "创建时间（UTC）", created);
+  article.appendChild(meta);
+
+  const cutoffCheck = document.createElement("p");
+  cutoffCheck.className = "match-cutoff";
+  const createdMs = Date.parse(match.createdUtc);
+  const cutoffMs = cutoff ? Date.parse(cutoff) : NaN;
+  if (Number.isFinite(createdMs) && Number.isFinite(cutoffMs) && createdMs < cutoffMs) {
+    cutoffCheck.textContent = `创建时间早于参考截止时间 ${cutoff}。`;
+  } else if (Number.isFinite(cutoffMs)) {
+    cutoffCheck.dataset.tone = "warn";
+    cutoffCheck.textContent = `注意：创建时间不早于参考截止时间 ${cutoff}，请人工核对。`;
+  } else {
+    cutoffCheck.dataset.tone = "warn";
+    cutoffCheck.textContent = "请人工核对创建时间与参考截止时间。";
+  }
+  article.appendChild(cutoffCheck);
 
   const description = document.createElement("p");
   description.className = "match-description";
@@ -592,10 +1044,9 @@ function buildMatchCard(match, reviewable, cutoff) {
   evidenceBox.className = "evidence-box";
   const clueHeading = document.createElement("h4");
   clueHeading.className = "clue-heading";
-  clueHeading.textContent = "为何相似 · 可由标题/描述逐字核对的短证据";
+  clueHeading.textContent = "匹配线索";
   evidenceBox.appendChild(clueHeading);
 
-  const codeClues = [];
   if (match.clues && match.clues.length > 0) {
     const clueList = document.createElement("ul");
     clueList.className = "clues";
@@ -606,7 +1057,6 @@ function buildMatchCard(match, reviewable, cutoff) {
       label.textContent = `${clue.label}：`;
       item.appendChild(label);
       if (clue.kind === "code") {
-        codeClues.push(clue.text);
         const code = document.createElement("code");
         code.textContent = clue.text;
         item.appendChild(code);
@@ -621,31 +1071,15 @@ function buildMatchCard(match, reviewable, cutoff) {
   } else {
     const none = document.createElement("p");
     none.className = "no-clues";
-    none.textContent = "未发现可由标题/描述核对的明确匹配线索。";
+    none.textContent = "未发现可直接核对的共同关键词或错误码。";
     evidenceBox.appendChild(none);
   }
-
-  const metaLine = document.createElement("p");
-  metaLine.className = "clue-meta-line";
-  const timePart = cutoff
-    ? `时间线索：严格早于 ${cutoff}`
-    : "时间线索：已按参考截止时间严格过滤";
-  const idPart = codeClues.length > 0
-    ? `标识/版本线索：命中 ${codeClues.join("、")}`
-    : "标识/版本线索：可见文本未命中共同错误码或版本号";
-  metaLine.textContent = `${timePart} · ${idPart}`;
-  evidenceBox.appendChild(metaLine);
   article.appendChild(evidenceBox);
-
-  const explanation = document.createElement("p");
-  explanation.className = "match-explanation";
-  explanation.textContent = match.explanation;
-  article.appendChild(explanation);
 
   if (reviewable) {
     const fieldset = document.createElement("fieldset");
     const legend = document.createElement("legend");
-    legend.textContent = "你的复核判定（仅此页面，可随时修改）";
+    legend.textContent = "复核判定";
     fieldset.appendChild(legend);
     const options = document.createElement("div");
     options.className = "verdict-options";
@@ -691,6 +1125,16 @@ function syncReviewUi() {
   const canReview = state.reviewable && matchCount > 0;
   const selected = state.review.size;
   const counts = countVerdicts();
+  const locking = state.reviewSave === "saving" || state.reviewSave === "saved";
+  const saveState = state.reviewSave;
+  els.saveReview.hidden = !canReview || !state.reviewId || !state.localReviewsAvailable || saveState === "blocked";
+  els.saveReview.disabled = !state.reviewCompleted || saveState !== "idle";
+  els.saveReview.textContent = saveState === "saved"
+    ? "已保存到本机"
+    : saveState === "saving" ? "正在保存…" : "保存到本机";
+  for (const radio of els.matches.querySelectorAll('input[type="radio"]')) {
+    radio.disabled = locking;
+  }
   if (els.reviewProgressLabel) {
     els.reviewProgressLabel.textContent = canReview ? `${selected} / ${matchCount}` : "0 / 0";
   }
@@ -699,17 +1143,27 @@ function syncReviewUi() {
     els.reviewProgressBar.style.width = `${percent}%`;
   }
   if (els.completeReview) {
-    els.completeReview.disabled = !canReview || selected === 0;
+    els.completeReview.disabled = !canReview || selected === 0 || locking;
   }
   if (els.reviewSummary) {
     if (!canReview) {
-      els.reviewSummary.textContent = state.lastProduct
-        ? "没有可复核的候选，本轮结论保持未知（仅此页面）。"
-        : "尚未做出复核选择。";
+      els.reviewSummary.textContent = state.lastProduct ? "没有可复核的候选。" : "尚未做出复核选择。";
     } else if (selected === 0) {
       els.reviewSummary.textContent = "尚未做出复核选择。";
     } else {
-      els.reviewSummary.textContent = `当前已选：重复 ${counts.duplicate}、相似 ${counts.similar}、无关 ${counts.irrelevant}、未知 ${counts.unknown}（仅此页面，不保存、不导出）。`;
+      let pageNote = "复核选择仅保留在当前页面。";
+      if (state.localReviewsAvailable) {
+        if (saveState === "saved") {
+          pageNote = "本轮复核已保存到本机，可在顶部“复核历史”查看同一回执。";
+        } else if (saveState === "saving") {
+          pageNote = "正在保存本轮复核到本机…";
+        } else if (saveState === "blocked") {
+          pageNote = "本轮复核未保存，请重新查找或查看顶部“复核历史”。";
+        } else {
+          pageNote = "完成本轮复核后可保存到本机。";
+        }
+      }
+      els.reviewSummary.textContent = `当前已选：重复 ${counts.duplicate}、相似 ${counts.similar}、无关 ${counts.irrelevant}、未知 ${counts.unknown}。${pageNote}`;
     }
   }
   if (els.reviewConfirmation) {
@@ -721,14 +1175,26 @@ function syncReviewUi() {
     } else {
       const unselected = matchCount - selected;
       const unselectedText = unselected > 0 ? `、未选 ${unselected}` : "";
-      els.reviewConfirmation.textContent = `本轮复核完成：共 ${matchCount} 条候选，重复 ${counts.duplicate}、相似 ${counts.similar}、无关 ${counts.irrelevant}、未知 ${counts.unknown}${unselectedText}。结果仅保留在当前页面内存中，不保存、不导出；刷新或切换示例后清空。`;
+      let saveNote = "本轮判定仅在当前页面保留。";
+      if (state.localReviewsAvailable) {
+        if (saveState === "saved") {
+          saveNote = "本轮判定已保存到本机；可在顶部“复核历史”查看同一回执，如需改判请重新查找。";
+        } else if (saveState === "saving") {
+          saveNote = "正在保存到本机…";
+        } else if (saveState === "blocked") {
+          saveNote = "本轮判定未保存；请在顶部“复核历史”查看已有记录，或重新查找后再复核。";
+        } else {
+          saveNote = "可点击“保存到本机”保存本轮判定。";
+        }
+      }
+      els.reviewConfirmation.textContent = `本轮复核完成：共 ${matchCount} 条候选，重复 ${counts.duplicate}、相似 ${counts.similar}、无关 ${counts.irrelevant}、未知 ${counts.unknown}${unselectedText}。${saveNote}`;
       els.reviewConfirmation.hidden = false;
     }
   }
 }
 
 function handleVerdictChange(match, verdict) {
-  if (!state.reviewable) {
+  if (!state.reviewable || state.reviewSave === "saving" || state.reviewSave === "saved") {
     return;
   }
   const wasCompleted = state.reviewCompleted;
@@ -736,7 +1202,7 @@ function handleVerdictChange(match, verdict) {
   state.reviewCompleted = false;
   syncReviewUi();
   const suffix = wasCompleted ? "；复核确认已重置，请重新完成本轮复核" : "";
-  announce(`候选 ${match.position} 已标记为${VERDICT_LABELS[verdict] || verdict}${suffix}（仅此页面，不保存）`);
+  announce(`候选 ${match.position} 已标记为${VERDICT_LABELS[verdict] || verdict}${suffix}`);
 }
 
 function completeReview() {
@@ -746,7 +1212,186 @@ function completeReview() {
   }
   state.reviewCompleted = true;
   syncReviewUi();
-  announce("本轮复核已完成，结果仅保留在当前页面，不保存、不导出。");
+  const canSave = state.localReviewsAvailable && Boolean(state.reviewId);
+  announce(canSave ? "本轮复核已完成，可保存到本机。" : "本轮复核已完成。");
+}
+
+function formatLocalTime(value) {
+  if (typeof value !== "string" || !value) {
+    return "";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  try {
+    return date.toLocaleString("zh-CN", { hour12: false });
+  } catch (error) {
+    return value;
+  }
+}
+
+function buildHistoryItem(review) {
+  const item = document.createElement("li");
+  item.className = "history-item";
+
+  const meta = document.createElement("div");
+  meta.className = "history-meta";
+  const time = document.createElement("time");
+  time.dateTime = typeof review.reviewed_at === "string" ? review.reviewed_at : "";
+  time.textContent = formatLocalTime(review.reviewed_at) || "时间未知";
+  meta.appendChild(time);
+  const receipt = document.createElement("span");
+  receipt.textContent = `复核 ${String(review.review_id || "").slice(0, 8)}`;
+  meta.appendChild(receipt);
+  const datasetLabel = typeof review.dataset_name === "string" && review.dataset_name
+    ? review.dataset_name
+    : review.data_origin === "synthetic_fixture" ? "合成演示夹具" : "";
+  if (datasetLabel) {
+    const dataset = document.createElement("span");
+    dataset.textContent = `数据集 ${datasetLabel}`;
+    meta.appendChild(dataset);
+  }
+  if (review.cutoff_utc) {
+    const cutoff = document.createElement("span");
+    cutoff.textContent = `参考截止时间 ${review.cutoff_utc}`;
+    meta.appendChild(cutoff);
+  }
+  item.appendChild(meta);
+
+  const decisions = document.createElement("ul");
+  decisions.className = "history-decisions";
+  for (const decision of Array.isArray(review.decisions) ? review.decisions : []) {
+    const row = document.createElement("li");
+    row.className = "history-decision";
+    const candidate = document.createElement("span");
+    candidate.className = "history-candidate";
+    const candidateId = typeof decision.candidate_id === "string" && decision.candidate_id
+      ? decision.candidate_id
+      : "";
+    const createdUtc = typeof decision.candidate_created_utc === "string" && decision.candidate_created_utc
+      ? decision.candidate_created_utc
+      : "";
+    const title = typeof decision.candidate_title === "string" && decision.candidate_title
+      ? decision.candidate_title
+      : candidateId ? "标题不可用" : "未知";
+    const identity = [`候选 ${decision.rank}`];
+    if (candidateId) identity.push(`工单 ${candidateId}`);
+    if (createdUtc) identity.push(`创建于 ${createdUtc}`);
+    candidate.textContent = `${identity.join(" · ")}：${title}`;
+    const verdict = document.createElement("span");
+    verdict.className = "history-verdict";
+    verdict.textContent = VERDICT_LABELS[decision.verdict] || String(decision.verdict || "未知");
+    row.appendChild(candidate);
+    row.appendChild(verdict);
+    decisions.appendChild(row);
+  }
+  item.appendChild(decisions);
+  return item;
+}
+
+function setHistoryOpen(open) {
+  const next = Boolean(open);
+  if (next && !state.localReviewsAvailable) {
+    return;
+  }
+  state.historyOpen = next;
+  if (els.reviewHistory) {
+    els.reviewHistory.hidden = !next;
+  }
+  if (els.historyToggle) {
+    els.historyToggle.setAttribute("aria-expanded", next ? "true" : "false");
+    els.historyToggle.textContent = next ? "收起复核历史" : "复核历史";
+  }
+  if (next) {
+    void loadReviewHistory();
+    if (els.reviewHistory && typeof els.reviewHistory.scrollIntoView === "function") {
+      els.reviewHistory.scrollIntoView({ block: "nearest" });
+    }
+  } else {
+    historyRequest += 1;
+    if (els.refreshReviewHistory) {
+      els.refreshReviewHistory.disabled = false;
+    }
+  }
+}
+
+async function loadReviewHistory() {
+  if (!state.localReviewsAvailable || !state.historyOpen || !els.reviewHistory) {
+    return;
+  }
+  const request = ++historyRequest;
+  els.refreshReviewHistory.disabled = true;
+  els.reviewHistoryStatus.textContent = "正在读取历史…";
+  els.reviewHistoryList.textContent = "";
+  try {
+    const { reviews } = await state.source.reviewHistory();
+    if (request !== historyRequest || !state.historyOpen) {
+      return;
+    }
+    const items = (Array.isArray(reviews) ? reviews : []).map((review) => buildHistoryItem(review));
+    els.reviewHistoryList.replaceChildren(...items);
+    els.reviewHistoryStatus.textContent = items.length > 0 ? "" : "还没有保存的复核。";
+    // 打开历史时面板先以空列表进入视口，条目渲染后再把首条详情带入视口。
+    const firstItem = items.length > 0 ? els.reviewHistoryList.firstElementChild : null;
+    if (firstItem && typeof firstItem.scrollIntoView === "function") {
+      firstItem.scrollIntoView({ block: "nearest" });
+    }
+  } catch (error) {
+    if (request === historyRequest && state.historyOpen) {
+      els.reviewHistoryStatus.textContent = error?.code === "review_unavailable"
+        ? "本机复核历史暂不可读，请稍后重试。"
+        : "无法读取本机复核历史，请稍后重试。";
+    }
+  } finally {
+    if (request === historyRequest) {
+      els.refreshReviewHistory.disabled = false;
+    }
+  }
+}
+
+async function saveLocalReview() {
+  const reviewId = state.reviewId;
+  if (!reviewId || els.saveReview.hidden || els.saveReview.disabled) {
+    return;
+  }
+  const decisions = state.lastProduct.matches
+    .filter((match) => state.review.has(match.key))
+    .map((match) => ({ rank: match.position, verdict: state.review.get(match.key) }));
+  state.reviewSave = "saving";
+  els.reviewSaveStatus.textContent = "正在保存到本机…";
+  announce("正在保存本轮复核到本机…");
+  syncReviewUi();
+  try {
+    const { review } = await state.source.saveReview({ review_id: reviewId, decisions });
+    if (review?.review_id !== reviewId) {
+      throw new Error("invalid receipt");
+    }
+    if (state.reviewId === reviewId) {
+      const shortId = reviewId.slice(0, 8);
+      state.reviewSave = "saved";
+      els.reviewSaveStatus.textContent = `已保存复核 ${shortId}，可在顶部“复核历史”中查看。`;
+      announce(`复核已保存到本机，回执 ${shortId}；可在顶部“复核历史”查看同一回执。`);
+    }
+    if (state.historyOpen) {
+      void loadReviewHistory();
+    }
+  } catch (error) {
+    if (state.reviewId !== reviewId) {
+      return;
+    }
+    const expired = error?.code === "review_expired";
+    const conflict = error?.code === "review_conflict";
+    state.reviewSave = expired || conflict ? "blocked" : "idle";
+    const message = expired ? "本轮候选已失效，请重新查找。"
+      : conflict ? "已有不同的判定，请在“复核历史”中查看。"
+      : error?.code === "review_unavailable" ? "本机历史暂不可写，请稍后重试。"
+      : "未收到保存确认，请重试。重复提交同一判定只保存一次。";
+    els.reviewSaveStatus.textContent = message;
+    announce(message);
+  } finally {
+    syncReviewUi();
+  }
 }
 
 function renderNextSteps(product) {
@@ -768,13 +1413,6 @@ function renderNextSteps(product) {
     button.addEventListener("click", () => handleNextStep(step));
     els.nextStepActions.appendChild(button);
   }
-}
-
-function appendGroupDivider(container, text) {
-  const label = document.createElement("p");
-  label.className = "match-group-label";
-  label.textContent = text;
-  container.appendChild(label);
 }
 
 function renderProduct(product) {
@@ -801,62 +1439,49 @@ function renderProduct(product) {
 
   if (els.resultSummary) {
     els.resultSummary.textContent = "";
-    els.resultSummary.dataset.tone = summaryTone(safeProduct);
+    const ok = safeProduct.status === "ok";
+    els.resultSummary.dataset.tone = safeProduct.status === "error"
+      ? "error"
+      : ok
+        ? "ok"
+        : safeProduct.status === "low_confidence"
+          ? "warn"
+          : "neutral";
     els.resultSummary.hidden = false;
-    const head = document.createElement("div");
-    head.className = "badges";
-    head.appendChild(createBadge(evidenceLabel(safeProduct), evidenceBadgeClass(safeProduct)));
-    head.appendChild(createBadge(
-      `初步判断：${VERDICT_LABELS[safeProduct.judgment] || "未知"}`,
-      "badge-neutral",
-    ));
-    head.appendChild(createBadge(suggestionText(safeProduct), "badge-accent"));
-    els.resultSummary.appendChild(head);
-    const heading = document.createElement("h3");
-    heading.textContent = safeProduct.headline;
-    els.resultSummary.appendChild(heading);
-    const message = document.createElement("p");
-    message.textContent = safeProduct.message;
-    els.resultSummary.appendChild(message);
-
-    const meta = document.createElement("div");
-    meta.className = "summary-meta";
-    const countSpan = document.createElement("span");
-    const countStrong = document.createElement("strong");
-    countStrong.textContent = `${safeProduct.matches.length} 条`;
-    countSpan.textContent = "返回候选：";
-    countSpan.appendChild(countStrong);
-    meta.appendChild(countSpan);
-
-    if (cutoff) {
-      const cutoffSpan = document.createElement("span");
-      const cutoffStrong = document.createElement("strong");
-      cutoffStrong.textContent = cutoff;
-      cutoffSpan.textContent = "参考截止时间（严格早于）：";
-      cutoffSpan.appendChild(cutoffStrong);
-      meta.appendChild(cutoffSpan);
+    if (ok) {
+      const lead = document.createElement("p");
+      lead.className = "summary-lead";
+      const countSpan = document.createElement("span");
+      const countStrong = document.createElement("strong");
+      countStrong.textContent = String(safeProduct.matches.length);
+      countSpan.appendChild(document.createTextNode("找到 "));
+      countSpan.appendChild(countStrong);
+      countSpan.appendChild(document.createTextNode(" 条候选"));
+      lead.appendChild(countSpan);
+      if (cutoff) {
+        const cutoffSpan = document.createElement("span");
+        const cutoffStrong = document.createElement("strong");
+        cutoffStrong.textContent = cutoff;
+        cutoffSpan.appendChild(document.createTextNode("以下候选均创建于参考截止时间 "));
+        cutoffSpan.appendChild(cutoffStrong);
+        cutoffSpan.appendChild(document.createTextNode(" 之前"));
+        lead.appendChild(cutoffSpan);
+      }
+      els.resultSummary.appendChild(lead);
+    } else {
+      const heading = document.createElement("h3");
+      heading.textContent = safeProduct.headline;
+      els.resultSummary.appendChild(heading);
+      const message = document.createElement("p");
+      message.textContent = safeProduct.message;
+      els.resultSummary.appendChild(message);
     }
-    els.resultSummary.appendChild(meta);
   }
 
   if (els.matches) {
     els.matches.textContent = "";
-    const strongMatches = safeProduct.matches.filter((item) => item.evidence === "sufficient");
-    const weakMatches = safeProduct.matches.filter((item) => item.evidence !== "sufficient");
-    if (strongMatches.length > 0) {
-      appendGroupDivider(els.matches, `强/相关线索候选（${strongMatches.length} 条）· 建议优先核对`);
-      for (const match of strongMatches) {
-        els.matches.appendChild(buildMatchCard(match, canReview, cutoff));
-      }
-    }
-    if (weakMatches.length > 0) {
-      const dividerText = strongMatches.length > 0
-        ? `弱线索候选（${weakMatches.length} 条）· 线索有限，请谨慎参考`
-        : `待核对候选（${weakMatches.length} 条）· 证据不足，请人工核对`;
-      appendGroupDivider(els.matches, dividerText);
-      for (const match of weakMatches) {
-        els.matches.appendChild(buildMatchCard(match, canReview, cutoff));
-      }
+    for (const match of safeProduct.matches) {
+      els.matches.appendChild(buildMatchCard(match, canReview, cutoff));
     }
   }
 
@@ -869,15 +1494,16 @@ function renderProduct(product) {
   // 完整性错误的全局 alert 负责播报时不再重复播报同一错误。
   const globalAlertVisible = Boolean(els.globalError && !els.globalError.hidden);
   if (!globalAlertVisible) {
-    const countNote = safeProduct.matches.length > 0
-      ? ` 共 ${safeProduct.matches.length} 条候选。`
-      : "";
-    announce(`${safeProduct.headline}。${safeProduct.message}${countNote}`);
+    if (safeProduct.status === "ok") {
+      announce(`找到 ${safeProduct.matches.length} 条候选。`);
+    } else {
+      announce(`${safeProduct.headline}。${safeProduct.message}`);
+    }
   }
 }
 
 async function submitLiveRequest(request) {
-  if (state.mode !== "live" || state.loading) {
+  if (state.mode !== "live" || state.loading || state.datasetBusy) {
     return;
   }
   const query = queryFromRequest(request);
@@ -898,6 +1524,10 @@ async function submitLiveRequest(request) {
   if (els.liveReset) {
     els.liveReset.disabled = true;
   }
+  if (els.importButton) {
+    els.importButton.disabled = true;
+  }
+  syncDatasetControls();
   if (els.resultsHeading) {
     els.resultsHeading.focus({ preventScroll: true });
   }
@@ -906,12 +1536,19 @@ async function submitLiveRequest(request) {
   }
   announce("正在查找相似工单…");
   let product;
+  let serverCutoffError = "";
   try {
     const raw = await state.source.search(request);
     product = adaptSearchResponse(raw, { mode: "live", query });
+    if (product.status === "ok" && typeof raw.review_id === "string" && /^[a-f0-9]{32}$/.test(raw.review_id)) {
+      state.reviewId = raw.review_id;
+    }
   } catch (error) {
     // 关键：live 失败只显示错误状态，绝不回退到静态 bundle 或静默回放。
     product = adaptErrorResult(error, { mode: "live", query });
+    if (error?.code === "invalid_request" && typeof error.detail === "string" && /cutoff/i.test(error.detail)) {
+      serverCutoffError = "参考截止时间无效，请检查是否为带 UTC 时区的 ISO 时间（例如 2021-07-01T00:00:00Z）。";
+    }
   } finally {
     state.loading = false;
     if (els.resultsRegion) {
@@ -923,12 +1560,19 @@ async function submitLiveRequest(request) {
     if (els.liveReset) {
       els.liveReset.disabled = false;
     }
+    if (els.importButton) {
+      els.importButton.disabled = false;
+    }
+    syncDatasetControls();
   }
   renderProduct(product);
+  if (serverCutoffError) {
+    showCutoffError(serverCutoffError);
+  }
 }
 
 function applyLivePreset(presetKey) {
-  if (state.mode !== "live" || state.loading) {
+  if (state.mode !== "live" || state.loading || els.demoPresets.hidden) {
     return;
   }
   const preset = LIVE_PRESETS[presetKey];
@@ -937,6 +1581,7 @@ function applyLivePreset(presetKey) {
   }
   clearFormError();
   clearAllFieldInvalid();
+  setImportStatus("");
   if (els.queryTitle) {
     els.queryTitle.value = preset.title;
   }
@@ -949,7 +1594,10 @@ function applyLivePreset(presetKey) {
   if (els.timeDetails) {
     els.timeDetails.open = preset.cutoff !== LIVE_DEFAULT_CUTOFF;
   }
-  announce(`已填入“${preset.label}”，点击“查找相似工单”即可开始检索。`);
+  state.lastRequest = null;
+  state.lastQuery = null;
+  resetResults("示例已填入，点击“查找相似工单”开始查找。");
+  announce(`已填入“${preset.label}”，点击“查找相似工单”开始检索。`);
   if (els.searchSubmit) {
     els.searchSubmit.focus();
   }
@@ -968,6 +1616,10 @@ function resetLiveInputs() {
   if (els.timeDetails) {
     els.timeDetails.open = false;
   }
+  if (els.importFile) {
+    els.importFile.value = "";
+  }
+  setImportStatus("");
   clearFormError();
   clearAllFieldInvalid();
 }
@@ -995,7 +1647,10 @@ function restartFlow() {
   if (els.liveReset) {
     els.liveReset.disabled = false;
   }
-  resetResults("输入标题和描述后开始查找，或展开“时间范围”调整参考截止时间。");
+  if (els.importButton) {
+    els.importButton.disabled = false;
+  }
+  resetResults("输入标题和描述后开始查找。");
   announce("已清空，可重新输入标题和描述。");
   if (els.queryTitle) {
     els.queryTitle.focus();
@@ -1013,7 +1668,7 @@ function showFormValidationError(message, focusTarget) {
 
 function handleSearchSubmit(event) {
   event.preventDefault();
-  if (state.mode !== "live" || state.loading) {
+  if (state.mode !== "live" || state.loading || state.datasetBusy) {
     return;
   }
   clearFormError();
@@ -1033,11 +1688,10 @@ function handleSearchSubmit(event) {
     showFormValidationError("描述不能超过 8192 个字符，请精简后重试。", els.queryDescription);
     return;
   }
-  if (!cutoffValue) {
-    if (els.timeDetails) {
-      els.timeDetails.open = true;
-    }
-    showFormValidationError("请填写参考截止时间（UTC）。", els.queryCutoff);
+  const cutoffProblem = validateCutoffInput(cutoffValue);
+  if (cutoffProblem) {
+    clearFormError();
+    showCutoffError(cutoffProblem);
     return;
   }
   const request = {
@@ -1048,6 +1702,79 @@ function handleSearchSubmit(event) {
     include_evidence: true,
   };
   submitLiveRequest(request);
+}
+
+function importAllowedFile(file) {
+  const name = String(file?.name || "").toLowerCase();
+  const type = String(file?.type || "").toLowerCase();
+  if (IMPORT_EXTENSIONS.some((extension) => name.endsWith(extension))) {
+    return true;
+  }
+  return IMPORT_MIME_TYPES.includes(type);
+}
+
+async function handleImportFile() {
+  const file = els.importFile?.files && els.importFile.files[0];
+  if (!file) {
+    return;
+  }
+  if (state.mode !== "live" || state.loading || state.datasetBusy) {
+    els.importFile.value = "";
+    return;
+  }
+  if (!importAllowedFile(file)) {
+    setImportStatus("仅支持 .txt / .md / .text 纯文本文件。", "error");
+    els.importFile.value = "";
+    return;
+  }
+  if (typeof file.size === "number" && file.size > MAX_IMPORT_BYTES) {
+    setImportStatus("文件超过 16 KB，请精简后再导入。", "error");
+    els.importFile.value = "";
+    return;
+  }
+  let raw;
+  try {
+    raw = await file.text();
+  } catch (error) {
+    setImportStatus("无法读取该文件，请确认它是纯文本。", "error");
+    els.importFile.value = "";
+    return;
+  } finally {
+    els.importFile.value = "";
+  }
+  if (typeof raw !== "string" || raw.includes("\u0000")) {
+    setImportStatus("无法读取该文件，请确认它是纯文本。", "error");
+    return;
+  }
+  const text = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  const lines = text.split("\n");
+  const firstIndex = lines.findIndex((line) => line.trim());
+  if (firstIndex === -1) {
+    setImportStatus("文件中没有可用文本。", "error");
+    return;
+  }
+  const titleSource = lines[firstIndex].trim();
+  const descriptionSource = lines.slice(firstIndex + 1).join("\n").trim();
+  const title = titleSource.slice(0, 512);
+  const description = descriptionSource.slice(0, 8192);
+  const truncated = titleSource.length > 512 || descriptionSource.length > 8192;
+  clearFormError();
+  clearAllFieldInvalid();
+  if (els.queryTitle) {
+    els.queryTitle.value = title;
+  }
+  if (els.queryDescription) {
+    els.queryDescription.value = description;
+  }
+  state.lastRequest = null;
+  state.lastQuery = null;
+  resetResults("已从本地文件填入标题和描述，点击“查找相似工单”开始查找。");
+  const truncatedNote = truncated ? "内容超出上限的部分已截断；" : "";
+  setImportStatus(`已填入标题和描述（${truncatedNote}文件仅在浏览器内读取，未上传）。`, "ok");
+  announce("已从本地文件填入标题和描述，文件仅在浏览器内读取，尚未发送。");
+  if (els.searchSubmit) {
+    els.searchSubmit.focus();
+  }
 }
 
 function handleNextStep(step) {
@@ -1113,66 +1840,90 @@ function bindEvents() {
       field.addEventListener("input", () => {
         clearFieldInvalid(field);
         clearFormError();
+        if (field === els.queryCutoff) {
+          clearCutoffError();
+        }
       });
     }
   }
   if (els.liveReset) {
     els.liveReset.addEventListener("click", restartFlow);
   }
+  if (els.importButton) {
+    els.importButton.addEventListener("click", () => {
+      if (state.mode !== "live" || state.loading || !els.importFile) {
+        return;
+      }
+      els.importFile.value = "";
+      els.importFile.click();
+    });
+  }
+  if (els.importFile) {
+    els.importFile.addEventListener("change", () => {
+      void handleImportFile();
+    });
+  }
   if (els.completeReview) {
     els.completeReview.addEventListener("click", completeReview);
   }
-  if (els.viewUser) {
-    els.viewUser.addEventListener("click", () => setViewMode("user"));
+  if (els.saveReview) {
+    els.saveReview.addEventListener("click", saveLocalReview);
   }
-  if (els.viewTech) {
-    els.viewTech.addEventListener("click", () => setViewMode("tech", { scrollToPanel: true }));
+  if (els.refreshReviewHistory) {
+    els.refreshReviewHistory.addEventListener("click", loadReviewHistory);
   }
-  if (els.techBack) {
-    els.techBack.addEventListener("click", () => {
-      setViewMode("user");
-      if (els.viewUser) {
-        els.viewUser.focus();
+  if (els.closeReviewHistory) {
+    els.closeReviewHistory.addEventListener("click", () => {
+      setHistoryOpen(false);
+      if (els.historyToggle && !els.historyToggle.hidden) {
+        els.historyToggle.focus();
       }
     });
   }
-  if (els.heroTechCta) {
-    els.heroTechCta.addEventListener("click", () => setViewMode("tech", { scrollToPanel: true }));
+  if (els.historyToggle) {
+    els.historyToggle.addEventListener("click", () => {
+      setHistoryOpen(!state.historyOpen);
+    });
   }
-  if (els.heroCta) {
-    els.heroCta.addEventListener("click", () => {
-      if (state.mode === "static" && !state.integrityBlocked) {
-        const activeBtn = state.caseButtons.get(state.currentCaseId);
-        if (activeBtn) {
-          activeBtn.scrollIntoView({ behavior: "smooth", block: "nearest" });
-          activeBtn.focus();
-        }
-      } else if (els.queryTitle && !els.livePanel?.hidden) {
-        els.queryTitle.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        els.queryTitle.focus();
-      } else if (els.resultsHeading) {
-        els.resultsHeading.focus();
+  if (els.datasetToggle) {
+    els.datasetToggle.addEventListener("click", () => {
+      setDatasetPanel(!state.datasetPanelOpen);
+    });
+  }
+  if (els.copyDatasetExample) {
+    els.copyDatasetExample.addEventListener("click", () => {
+      void copyDatasetExample();
+    });
+  }
+  if (els.datasetImportButton) {
+    els.datasetImportButton.addEventListener("click", () => {
+      if (state.mode !== "live" || state.loading || state.datasetBusy || !els.datasetFile) {
+        return;
       }
+      els.datasetFile.value = "";
+      els.datasetFile.click();
     });
   }
-  const presetButtons = document.querySelectorAll(".preset-chip");
-  for (const button of presetButtons) {
-    button.addEventListener("click", () => {
-      applyLivePreset(button.dataset.preset);
+  if (els.datasetFile) {
+    els.datasetFile.addEventListener("change", () => {
+      void handleDatasetImportFile();
     });
   }
-  const jumpButtons = document.querySelectorAll(".script-jump");
-  for (const button of jumpButtons) {
-    button.addEventListener("click", () => {
-      const idx = Number(button.dataset.jumpCase);
-      if (Number.isInteger(idx) && state.cases[idx]) {
-        selectStaticCase(state.cases[idx].id);
-        if (els.resultsHeading) {
-          els.resultsHeading.scrollIntoView({ behavior: "smooth", block: "start" });
-          els.resultsHeading.focus({ preventScroll: true });
-        }
-      }
+  if (els.datasetSelect) {
+    els.datasetSelect.addEventListener("change", syncDatasetControls);
+  }
+  if (els.datasetSelectButton) {
+    els.datasetSelectButton.addEventListener("click", () => {
+      void handleDatasetSelect();
     });
+  }
+  if (els.demoPresets) {
+    const presetButtons = els.demoPresets.querySelectorAll(".preset-chip");
+    for (const button of presetButtons) {
+      button.addEventListener("click", () => {
+        applyLivePreset(button.dataset.preset);
+      });
+    }
   }
 }
 
@@ -1201,13 +1952,11 @@ async function boot() {
     if (els.queryCutoff) {
       els.queryCutoff.value = LIVE_DEFAULT_CUTOFF;
     }
-    syncHeroCta();
-    syncScriptJumpButtons();
     state.source = createLiveClient({ baseUrl: siteBase(), onSource: applyLiveSource });
     if (els.globalLoading) {
       els.globalLoading.hidden = true;
     }
-    resetResults("输入标题和描述后开始查找，或点选左侧合成场景快速体验。");
+    resetResults("输入标题和描述后开始查找。");
     // 首次打开 live 工作台时焦点放在表单首个输入控件，保持自然键盘顺序。
     if (els.queryTitle) {
       els.queryTitle.focus();
@@ -1215,15 +1964,14 @@ async function boot() {
     if (probedHealth) {
       applyLiveSource(probedHealth);
     } else {
-      setRuntimeBadge("本机实时检索（正在识别来源…）", "checking");
-      setSourceDescription("正在识别本机检索服务的数据来源与展示边界…");
+      setRuntimeBadge("本机实时 · 正在识别来源…", "checking");
+      setSourceDescription("正在识别本机检索来源…");
       // 来源识别不阻塞表单；失败或超时按未知来源 fail closed，绝不显示合成标识。
       state.source.health().catch(() => applyLiveSource(null));
     }
     return;
   }
-  syncHeroCta();
-  setRuntimeBadge("正在校验静态示例…", "checking");
+  setRuntimeBadge("正在加载固定示例…", "checking");
   if (els.livePanel) {
     els.livePanel.hidden = true;
   }
@@ -1239,8 +1987,7 @@ async function boot() {
     const loaded = await state.source.load();
     state.bundle = loaded.bundle;
     state.cases = loaded.bundle.cases;
-    syncScriptJumpButtons();
-    setRuntimeBadge("静态合成回放（只读）", "synthetic_fixture");
+    setRuntimeBadge(STATIC_SOURCE_BADGE, "synthetic_fixture");
     setSourceDescription(STATIC_SOURCE_DESCRIPTION);
     renderCasePicker();
     if (els.globalLoading) {
@@ -1253,7 +2000,6 @@ async function boot() {
     state.bundle = null;
     state.cases = [];
     state.currentCaseId = null;
-    syncScriptJumpButtons();
     if (els.casePicker) {
       els.casePicker.textContent = "";
     }
@@ -1264,13 +2010,13 @@ async function boot() {
       els.staticPanel.hidden = true;
     }
     setRuntimeBadge("静态回放不可用", "unknown");
-    setSourceDescription("静态示例数据完整性校验失败或加载失败，未展示任何示例或回放结果。");
+    setSourceDescription("固定示例数据完整性校验失败，未展示任何示例或结果。");
     if (els.globalLoading) {
       els.globalLoading.hidden = true;
     }
     if (els.globalError) {
       els.globalError.hidden = false;
-      els.globalError.textContent = "固定示例数据完整性校验失败或加载失败，未展示任何示例或回放结果。请重新加载页面后重试。";
+      els.globalError.textContent = "固定示例数据完整性校验失败，未展示任何示例或结果。请重新加载页面后重试。";
     }
     const code = error && typeof error.code === "string" ? error.code : "static_integrity";
     renderProduct(adaptErrorResult({ code }, { mode: "static", query: {} }));

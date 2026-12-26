@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'">
   <meta name="color-scheme" content="light">
-  <meta name="description" content="IssueLens 工单查重工作台：提交新工单后在严格早于参考时间的历史记录中查找可能重复项，用可见证据辅助人工核对与分诊。">
+  <meta name="description" content="IssueLens 工单查重：输入工单标题和描述，查找可能重复或相似的历史工单。">
   <title>IssueLens · 工单查重工作台</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -25,80 +25,70 @@
         </span>
         <span class="brand-text">IssueLens</span>
         <span class="brand-divider" aria-hidden="true"></span>
-        <span class="brand-sub">辅助分诊工作台</span>
+        <span class="brand-sub">工单查重</span>
       </div>
 
       <div class="topbar-controls">
-        <div class="view-switch" role="group" aria-label="视图模式">
-          <button type="button" id="view-user" class="view-btn" aria-pressed="true">普通用户</button>
-          <button type="button" id="view-tech" class="view-btn" aria-pressed="false">技术说明 / 面试演示</button>
-        </div>
-        <p id="runtime-badge" class="runtime-badge" data-origin="checking">正在准备演示模式…</p>
+        <button type="button" id="history-toggle" class="secondary topbar-button" hidden aria-expanded="false" aria-controls="review-history">复核历史</button>
+        <p id="runtime-badge" class="runtime-badge" data-origin="checking">正在准备…</p>
       </div>
     </div>
   </header>
 
   <main id="main" class="wrap main-stack" tabindex="-1">
     <section class="hero" aria-labelledby="hero-heading">
-      <div class="hero-copy">
-        <h1 id="hero-heading">工单查重工作台</h1>
-        <p class="tagline">提交新工单，在严格早于参考时间的历史记录中找出可能重复项，用可见证据辅助你人工核对与分诊。</p>
-        <div class="hero-actions">
-          <button type="button" id="hero-cta" class="btn-primary">开始查重</button>
-          <button type="button" id="hero-tech-cta" class="btn-ghost">查看技术说明与 3 分钟演示</button>
-        </div>
-      </div>
-
-      <ol class="workflow-strip" aria-label="辅助分诊流程">
-        <li class="workflow-step">
-          <span class="step-num" aria-hidden="true">1</span>
-          <div>
-            <strong>提交问题</strong>
-            <span>填写标题与现象</span>
-          </div>
-        </li>
-        <li class="workflow-step">
-          <span class="step-num" aria-hidden="true">2</span>
-          <div>
-            <strong>找可能重复项</strong>
-            <span>严格早于截止时间</span>
-          </div>
-        </li>
-        <li class="workflow-step">
-          <span class="step-num" aria-hidden="true">3</span>
-          <div>
-            <strong>核对短证据</strong>
-            <span>错误码、关键词与线索</span>
-          </div>
-        </li>
-        <li class="workflow-step">
-          <span class="step-num" aria-hidden="true">4</span>
-          <div>
-            <strong>人工决定关联</strong>
-            <span>重复 / 相似 / 无关 / 未知</span>
-          </div>
-        </li>
-      </ol>
+      <h1 id="hero-heading">工单查重工作台</h1>
+      <p class="tagline">输入工单标题和描述，查找可能重复或相似的历史工单。</p>
     </section>
 
-    <div id="global-loading" class="notice notice-loading" role="status">正在加载演示数据…</div>
+    <div id="global-loading" class="notice notice-loading" role="status">正在加载…</div>
     <div id="global-error" class="notice notice-error" role="alert" hidden></div>
 
     <div class="workspace">
       <div class="workspace-input">
         <section id="live-panel" class="panel panel-input" aria-labelledby="live-heading" hidden>
           <div class="panel-head">
-            <h2 id="live-heading">提交工单查重</h2>
-            <p class="panel-sub">输入仅发往本机检索服务，不会保存或自动合并工单。</p>
+            <h2 id="live-heading">输入工单</h2>
+            <p class="panel-sub">输入只发往本机检索服务，不会自动合并或保存工单。</p>
           </div>
 
-          <div class="demo-presets" aria-label="快捷预填示例">
-            <p class="preset-label">第一次使用？点选一个合成场景快速体验：</p>
+          <section id="dataset-card" class="dataset-card" aria-labelledby="dataset-heading">
+            <div class="dataset-head">
+              <div>
+                <p id="dataset-heading" class="eyebrow">当前数据集</p>
+                <h2 id="dataset-name" class="dataset-name">正在识别…</h2>
+                <p id="dataset-meta" class="dataset-meta"></p>
+              </div>
+              <button type="button" id="dataset-toggle" class="secondary dataset-toggle" aria-expanded="false" aria-controls="dataset-panel">导入或切换数据集</button>
+            </div>
+            <div id="dataset-panel" class="dataset-panel" hidden>
+              <p class="hint">使用小团队有权处理的历史工单：支持 <code>.jsonl</code>、<code>.json</code>、<code>.csv</code>，最多 2000 条、2 MB；每行/每列需要 <code>id</code>（数字）、<code>created_utc</code>（带时区 ISO 时间）、<code>title</code>、<code>body</code>。文件内容只发送到本机工作台并保存在本机应用数据目录，不会进入公开静态包；复核记录与该数据集绑定。</p>
+              <p class="dataset-example-label">可复制的 JSONL 示例（也可复制到本地 .jsonl 文件）：</p>
+              <pre id="dataset-example" class="dataset-example" tabindex="0">{"id":"1001","created_utc":"2024-01-05T09:00:00Z","title":"Proxy failure with ERR_PROXY_114","body":"After enabling the local proxy, every request fails with ERR_PROXY_114. Repro: 1) start dev server 2) open proxy settings 3) request /api/health."}
+{"id":"1002","created_utc":"2024-02-10T14:30:00Z","title":"Pinned tabs disappear after restart","body":"Pinned tabs are lost when the browser restarts."}
+{"id":"1003","created_utc":"2024-03-01T08:15:00Z","title":"Login page returns HTTP 502 after update","body":"Users see HTTP 502 on login after version 4.2.1 update."}</pre>
+              <div class="actions dataset-example-actions">
+                <button type="button" id="copy-dataset-example" class="secondary">复制示例</button>
+              </div>
+              <div class="dataset-actions">
+                <input id="dataset-file" type="file" accept=".jsonl,.ndjson,.json,.csv,application/json,application/x-ndjson,text/csv" hidden>
+                <button type="button" id="dataset-import-button" class="secondary">选择本地工单文件</button>
+                <label for="dataset-select">已保存数据集</label>
+                <select id="dataset-select"></select>
+                <button type="button" id="dataset-select-button" class="secondary">切换数据集</button>
+              </div>
+              <p id="dataset-import-status" class="hint import-status" role="status"></p>
+            </div>
+          </section>
+
+          <div id="demo-presets" class="demo-presets" aria-label="合成示例" hidden>
+            <p class="preset-label">合成示例（点击填入）：</p>
             <div class="preset-list">
-              <button type="button" class="preset-chip" data-preset="code">代理错误码示例</button>
-              <button type="button" class="preset-chip" data-preset="paraphrase">标签页改写示例</button>
-              <button type="button" class="preset-chip" data-preset="vague">信息不足示例</button>
-              <button type="button" class="preset-chip" data-preset="empty">无历史窗口示例</button>
+              <button type="button" class="preset-chip" data-preset="code">错误码</button>
+              <button type="button" class="preset-chip" data-preset="paraphrase">同义改写</button>
+              <button type="button" class="preset-chip" data-preset="cutoff">时间截止</button>
+              <button type="button" class="preset-chip" data-preset="vague">线索不足</button>
+              <button type="button" class="preset-chip" data-preset="empty">无历史窗口</button>
             </div>
           </div>
 
@@ -106,53 +96,60 @@
             <div class="field">
               <label for="query-title">标题 <span class="required">（必填）</span></label>
               <input id="query-title" name="title" type="text" maxlength="512" required autocomplete="off" placeholder="例如：Proxy failure with ERR_PROXY_114" aria-describedby="title-help">
-              <p id="title-help" class="hint">用一句话概括故障现象，最多 512 个字符。</p>
+              <p id="title-help" class="hint">用一句话概括问题，最多 512 个字符。</p>
             </div>
             <div class="field">
               <label for="query-description">描述</label>
-              <textarea id="query-description" name="description" rows="4" maxlength="8192" placeholder="补充错误码、版本信息、复现条件或现象差异" aria-describedby="description-help"></textarea>
+              <textarea id="query-description" name="description" rows="3" maxlength="8192" placeholder="补充错误码、版本、复现条件或现象差异" aria-describedby="description-help"></textarea>
               <p id="description-help" class="hint">补充现象、错误码或复现步骤，最多 8192 个字符。</p>
             </div>
-            <details id="time-details" class="details-inline">
-              <summary>时间范围（可选）</summary>
-              <div class="field">
-                <label for="query-cutoff">参考截止时间（UTC）</label>
-                <input id="query-cutoff" name="cutoff" type="text" value="2021-07-01T00:00:00Z" autocomplete="off" spellcheck="false" aria-describedby="cutoff-help">
-                <p id="cutoff-help" class="hint">只检索该时刻严格之前的工单；同一时刻及之后提交的工单不会出现。格式示例：2021-07-01T00:00:00Z。</p>
-              </div>
-            </details>
             <p id="form-error" class="form-error" role="alert" hidden></p>
             <div class="actions form-actions">
               <button type="submit" id="search-submit" class="btn-primary">查找相似工单</button>
               <button type="button" id="live-reset" class="secondary">清空</button>
             </div>
+            <details id="time-details" class="details-inline">
+              <summary>时间范围</summary>
+              <div class="field">
+                <label for="query-cutoff">参考截止时间（UTC）</label>
+                <input id="query-cutoff" name="cutoff" type="text" value="2021-07-01T00:00:00Z" autocomplete="off" spellcheck="false" aria-describedby="cutoff-help cutoff-error" aria-errormessage="cutoff-error">
+                <p id="cutoff-help" class="hint">只查找该时刻之前的工单；同一时刻及之后提交的工单不会出现。格式示例：2021-07-01T00:00:00Z。</p>
+                <p id="cutoff-error" class="field-error" role="alert" hidden></p>
+              </div>
+            </details>
+            <div class="import-row">
+              <button type="button" id="import-button" class="secondary" aria-describedby="import-help">导入本地文本</button>
+              <input id="import-file" type="file" accept=".txt,.md,.text,text/plain,text/markdown" hidden>
+              <p id="import-help" class="hint">从 .txt / .md 文件填入标题和描述：第一行非空文本作为标题，其余作为描述。文件只在浏览器内读取，不会上传；点击“查找相似工单”后才会发送到本机检索服务。</p>
+            </div>
+            <p id="import-status" class="hint import-status" role="status"></p>
+            <p id="language-note" class="hint">当前仅支持英文工单检索（英文词项、错误码与字符片段）；暂不支持中文分词，中文内容可能查不到结果。</p>
           </form>
         </section>
 
         <section id="static-panel" class="panel panel-input" aria-labelledby="static-heading" hidden>
           <div class="panel-head">
-            <h2 id="static-heading">固定示例（只读）</h2>
-            <p class="panel-sub">静态演示仅展示 5 个合成场景，点击即可查看真实检索输出；不支持自由输入。</p>
+            <h2 id="static-heading">公开静态只读示例</h2>
+            <p class="panel-sub">公开静态回放（只读）：仅固定 5 个只读示例（合成），不支持自由输入、导入数据集或保存复核。</p>
           </div>
-          <nav id="case-picker" class="case-picker" aria-label="固定示例场景"></nav>
+          <nav id="case-picker" class="case-picker" aria-label="固定示例"></nav>
           <div id="static-query" class="query-card"></div>
         </section>
       </div>
 
       <section id="results-region" class="panel panel-results results" aria-labelledby="results-heading" aria-busy="false">
         <div class="results-head">
-          <h2 id="results-heading" tabindex="-1">分诊结果</h2>
-          <span class="method-pill">确定性检索辅助 · 非 LLM 推理</span>
+          <h2 id="results-heading" tabindex="-1">候选与证据</h2>
         </div>
         <div id="status-announcer" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
-        <p id="empty-prompt" class="empty-prompt">输入标题和描述后开始查找，或点选左侧示例体验完整查重与核对流程。</p>
+        <p id="empty-prompt" class="empty-prompt">输入标题和描述后点击“查找相似工单”，结果会显示在这里。</p>
         <div id="result-summary" class="summary" hidden></div>
         <div id="matches" class="matches"></div>
         <div id="review-panel" class="review" hidden>
           <div class="review-head">
             <div>
-              <h3 id="review-heading">本轮人工复核（仅此页面）</h3>
-              <p class="hint">默认不预选；“未知”表示暂不确定，不等于“无关”。匿名、不保存、不导出；刷新或切换示例后清空。</p>
+              <h3 id="review-heading">本轮复核</h3>
+              <p class="hint">逐条选择判定后完成本轮复核；“未知”表示暂不确定。</p>
             </div>
             <span id="review-progress-label" class="progress-pill">0 / 0</span>
           </div>
@@ -162,8 +159,10 @@
           <p id="review-summary" class="hint review-counts">尚未做出复核选择。</p>
           <div class="actions review-actions">
             <button type="button" id="complete-review" class="btn-primary" disabled>完成本轮复核</button>
+            <button type="button" id="save-review" class="secondary" hidden>保存到本机</button>
           </div>
           <div id="review-confirmation" class="notice notice-ok" hidden></div>
+          <p id="review-save-status" class="hint" role="status"></p>
         </div>
         <div id="next-steps" class="next-steps" hidden>
           <h3>下一步</h3>
@@ -172,233 +171,26 @@
       </section>
     </div>
 
-    <section id="tech-showcase" class="panel tech-panel" aria-labelledby="tech-heading" hidden>
-      <div class="tech-head">
+    <section id="review-history" class="panel history-panel" aria-labelledby="review-history-heading" hidden>
+      <div class="history-head">
         <div>
-          <p class="eyebrow">技术说明 / 面试演示视角</p>
-          <h2 id="tech-heading">可解释混合检索与人工决策闭环</h2>
-          <p class="panel-sub">面向 AI 研发实习评审者展示设计取舍、真实离线验证摘要与诚实边界。公开静态站点只发布合成夹具，不含真实工单文本或标签数据。</p>
+          <h2 id="review-history-heading">复核历史</h2>
+          <p class="hint">最近 25 轮已保存的复核，保存在本机；工单输入与正文不入库。</p>
         </div>
-        <button type="button" id="tech-back" class="secondary">返回普通视图</button>
-      </div>
-
-      <div class="kpi-grid" aria-label="本地验证快照核心指标">
-        <div class="kpi-card">
-          <span class="kpi-label">验证集实验对比 artifact</span>
-          <strong class="kpi-value">未绑定</strong>
-          <span class="kpi-meta">冻结 validation 实验 artifact 观测到历史对比记录，未与当前协议清单绑定，不宣称已确认提升</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">train 早期时间窗口聚合（非 holdout）</span>
-          <strong class="kpi-value">0.6713</strong>
-          <span class="kpi-meta">本地离线错误分析 Recall@20 · Hit@5 0.4963 · n=1,074</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">时间防泄漏校验</span>
-          <strong class="kpi-value">0 违例</strong>
-          <span class="kpi-meta">205×100 与 1,074×100 返回均严格早于截止时间</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">合成门禁与本地延迟</span>
-          <strong class="kpi-value">13 / 13</strong>
-          <span class="kpi-meta">回退探针可拦截 · 单并发 P50 98.6ms / P95 241.3ms</span>
+        <div class="actions history-actions">
+          <button type="button" id="refresh-review-history" class="secondary">刷新</button>
+          <button type="button" id="close-review-history" class="secondary">收起</button>
         </div>
       </div>
-      <p class="kpi-note">说明：根目录本地 comparison_validation.json 为 BM25 自比（delta=0），冻结 validation 实验 artifact 使用旧协议哈希且未随公开静态包绑定发布，因此不在此展示提升对比数字，也不作为当前运行保证；train 早期时间窗口聚合（非 holdout）与延迟数字仅来自本地 24,758 条冻结快照离线实测，非真实线上业务或人工节省数字；合成门禁仅验证契约与回归拦截。</p>
-
-      <div class="arch-box">
-        <h3>系统数据流与边界隔离</h3>
-        <div class="arch-svg-wrap">
-          <svg class="arch-svg" viewBox="0 0 820 150" role="img" aria-labelledby="arch-svg-title">
-            <title id="arch-svg-title">IssueLens 检索与人工复核分层架构图</title>
-            <rect x="8" y="28" width="128" height="84" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"></rect>
-            <text x="72" y="60" text-anchor="middle" font-size="13" font-weight="700" fill="#0f1f3d">新工单输入</text>
-            <text x="72" y="80" text-anchor="middle" font-size="11" fill="#475569">标题 / 描述</text>
-            <text x="72" y="96" text-anchor="middle" font-size="11" fill="#475569">UTC 截止时间</text>
-
-            <path d="M138 70 L166 70" stroke="#1d4ed8" stroke-width="2"></path>
-            <path d="M161 65 L168 70 L161 75" fill="none" stroke="#1d4ed8" stroke-width="2"></path>
-
-            <rect x="170" y="28" width="136" height="84" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"></rect>
-            <text x="238" y="60" text-anchor="middle" font-size="13" font-weight="700" fill="#1e3a8a">严格时间截断</text>
-            <text x="238" y="80" text-anchor="middle" font-size="11" fill="#1e40af">仅保留 &lt; cutoff</text>
-            <text x="238" y="96" text-anchor="middle" font-size="11" fill="#1e40af">前缀统计防泄漏</text>
-
-            <path d="M308 70 L336 70" stroke="#1d4ed8" stroke-width="2"></path>
-            <path d="M331 65 L338 70 L331 75" fill="none" stroke="#1d4ed8" stroke-width="2"></path>
-
-            <rect x="340" y="14" width="152" height="50" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"></rect>
-            <text x="416" y="36" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f1f3d">BM25F（双字段）</text>
-            <text x="416" y="52" text-anchor="middle" font-size="10.5" fill="#475569">词项 + 次线性查询词频</text>
-
-            <rect x="340" y="76" width="152" height="50" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"></rect>
-            <text x="416" y="98" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f1f3d">字符 n-gram TF-IDF</text>
-            <text x="416" y="114" text-anchor="middle" font-size="10.5" fill="#475569">容忍拼写与局部改写</text>
-
-            <path d="M494 39 L520 62" stroke="#1d4ed8" stroke-width="2"></path>
-            <path d="M494 101 L520 78" stroke="#1d4ed8" stroke-width="2"></path>
-
-            <rect x="522" y="28" width="128" height="84" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"></rect>
-            <text x="586" y="56" text-anchor="middle" font-size="13" font-weight="700" fill="#1e3a8a">等权 RRF 融合</text>
-            <text x="586" y="76" text-anchor="middle" font-size="11" fill="#1e40af">契约 Adapter 隔离</text>
-            <text x="586" y="94" text-anchor="middle" font-size="11" fill="#1e40af">低置信转未知</text>
-
-            <path d="M652 70 L680 70" stroke="#1d4ed8" stroke-width="2"></path>
-            <path d="M675 65 L682 70 L675 75" fill="none" stroke="#1d4ed8" stroke-width="2"></path>
-
-            <rect x="684" y="28" width="128" height="84" rx="10" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"></rect>
-            <text x="748" y="56" text-anchor="middle" font-size="13" font-weight="700" fill="#065f46">人工核对闭环</text>
-            <text x="748" y="76" text-anchor="middle" font-size="11" fill="#047857">短证据逐字可核</text>
-            <text x="748" y="94" text-anchor="middle" font-size="11" fill="#047857">无自动合并</text>
-          </svg>
-        </div>
-      </div>
-
-      <div class="tradeoff-grid">
-        <article class="tradeoff-card">
-          <h3>为什么先做确定性检索而非泛称 LLM</h3>
-          <p>工单查重最怕“看似合理却无依据”的幻觉关联。先用 BM25F + 字符 n-gram TF-IDF 等权 RRF 产出可逐字核对的短证据，再把最终判断留给人，工程可控、可回归且当前未调用外部模型服务。</p>
-        </article>
-        <article class="tradeoff-card">
-          <h3>为什么严守时间前缀与数据分级</h3>
-          <p>真实线上工单提交时看不到未来记录。检索索引只统计严格早于截止时间的前缀；同时公开静态包经 canonical 哈希绑定校验，本机 live 接口异常时 fail closed，绝不静默回放演示成功。</p>
-        </article>
-        <article class="tradeoff-card">
-          <h3>为什么低置信宁可保持“未知”</h3>
-          <p>仅有常见泛词或无历史记录时，强行给“重复/无关”会误导分诊。系统通过统一启发式低置信阈值将其标为证据不足、暂不确定，并给出可执行的下一步输入建议。</p>
-        </article>
-        <article class="tradeoff-card">
-          <h3>当前诚实局限</h3>
-          <p>当前为检索辅助原型：无真实人工双评数据（unavailable）、无中文分词、无自动合并、无账号与云端持久化；本地快照的留出集因历史阈值标定污染已隔离不再用于选型。</p>
-        </article>
-      </div>
-
-      <div class="demo-script-box">
-        <h3>3 分钟面试演示脚本</h3>
-        <ol class="script-list">
-          <li>
-            <div class="script-head">
-              <span class="script-time">0:00 – 0:30</span>
-              <strong>痛点与产品定位</strong>
-            </div>
-            <p>说明这是把“人工翻历史工单找重复项”改为“提交问题 → 找可能重复项 → 核对短证据 → 人工定结论”的辅助分诊原型。坦白它不是 LLM 推理或自动合并，页首标识清楚区分静态合成回放与本机实时来源。</p>
-          </li>
-          <li>
-            <div class="script-head">
-              <span class="script-time">0:30 – 1:20</span>
-              <strong>可见证据与语义接近</strong>
-              <button type="button" class="script-jump" data-jump-case="0">查看第 1 例</button>
-              <button type="button" class="script-jump" data-jump-case="1">查看第 2 例</button>
-            </div>
-            <p>先演示带错误码的工单，指出系统提取出可逐字核对的标识线索；再演示措辞改写工单，说明字符 n-gram 与词项双路融合如何召回改写记录，并在页面内手动标记复核选项、完成本轮汇总（仅驻留内存）。</p>
-          </li>
-          <li>
-            <div class="script-head">
-              <span class="script-time">1:20 – 2:10</span>
-              <strong>时间截止防泄漏与诚实拒答</strong>
-              <button type="button" class="script-jump" data-jump-case="2">查看第 3 例</button>
-              <button type="button" class="script-jump" data-jump-case="3">查看第 4 例</button>
-              <button type="button" class="script-jump" data-jump-case="4">查看第 5 例</button>
-            </div>
-            <p>展示时间截止示例说明自身、同刻与未来工单不会泄漏；再展示信息不足与无历史窗口场景，强调系统保持“证据不足 / 未知”并隐藏复核按钮、提供下一步建议，不强行编造结论。</p>
-          </li>
-          <li>
-            <div class="script-head">
-              <span class="script-time">2:10 – 3:00</span>
-              <strong>离线验证证据与下一步演进</strong>
-            </div>
-            <p>切到本页指标与折叠 About：诚实说明在冻结 validation 实验 artifact 中观测到候选对比记录，但该本地 artifact 使用旧协议哈希且未随公开包绑定（根报告仅是 BM25 自比，delta=0），故不宣称当前代码已确认提升；补充 train 早期时间窗口聚合（非 holdout，n=1,074）观测到的 Recall@20=0.6713、时间防泄漏 0 违例与门禁拦截回退探针，并说明下一阶段才会验证语义召回、轻量重排与受控真实人工复核。</p>
-          </li>
-        </ol>
-      </div>
-
-      <div class="pitch-box">
-        <h3>项目价值介绍（面试口述参考）</h3>
-        <p>“我把原本零散的工单检索脚本重构为可交互、可审计的 IssueLens 辅助分诊工作台：在检索层严格按提交时间截断前缀，避免未来信息泄漏，并用 BM25F 与字符 n-gram TF-IDF 等权融合开展离线对比（在冻结 validation 实验 artifact 中观测到候选记录，因协议哈希差异未与当前公开包绑定，不将其表述为当前运行保证；train 早期时间窗口聚合非 holdout 观测到 Recall@20 为 0.6713）；在产品层用契约适配器隔离底层分数和哈希，只向普通用户展示可核对的短证据、强弱线索分级和默认不预选的人工复核闭环，低置信与无历史时诚实保持未知；在工程交付上同时支持哈希绑定的只读静态合成演示与 fail-closed 本机实时模式。”</p>
-      </div>
+      <p id="review-history-status" class="hint" role="status"></p>
+      <ul id="review-history-list" class="history-list"></ul>
     </section>
-
-    <details id="about" class="panel about">
-      <summary>关于本页：数据来源、工程机制与聚合评测边界</summary>
-      <div class="about-body">
-        <div class="about-grid">
-          <section class="about-card">
-            <h2>数据来源与边界</h2>
-            <p id="source-description">正在识别当前数据来源与展示边界…</p>
-            <p>只有通过发布清单与 canonical 合成夹具哈希校验的固定静态回放才显示合成演示标识；本机 live 模式会区分 canonical 合成夹具、本地真实语料、自定义语料与未知来源，后三者不显示合成标识，也不能用于生成公开静态示例包。静态回放与 live 模式共用同一套产品结果契约和状态展示。</p>
-          </section>
-
-          <section class="about-card">
-            <h2>复核与隐私</h2>
-            <p>页内复核是匿名的，仅保存在当前页面内存中，不写入浏览器存储、不发送到任何服务、不提供导出；刷新或切换示例后清空。当前版本不包含账号、云端存储、上传、导出或真实数据接入，未来云部署所需的鉴权、脱敏与审计不在本阶段范围内。</p>
-          </section>
-
-          <section class="about-card">
-            <h2>工程机制与架构说明</h2>
-            <p>检索流程为：清洗标题与描述 → 按参考截止时间严格截断前缀 → BM25F 与标题/正文字符 n-gram TF-IDF 双路召回 → 等权 RRF 融合 → 经前端契约 adapter 去除原始分数、拆解、候选规模与哈希后呈现可核对短证据。低置信与无结果不会自动给出重复、相似或无关结论。</p>
-          </section>
-
-          <section class="about-card">
-            <h2>时间防泄漏检查</h2>
-            <p>所有文档数、平均长度、词频与逆文档频率均只统计严格早于查询时刻的历史前缀。在本地快照验证集（205×100）与早期训练窗口（1,074×100）的离线检查中，自身、同刻与未来工单违例数均为 0。留出集曾参与旧阈值标定，存在历史污染，已隔离不再用于选型或对外质量结论。</p>
-          </section>
-        </div>
-
-        <section class="about-card about-wide">
-          <h2>聚合评测的两种边界与真实快照摘要</h2>
-          <p>合成夹具门禁（13/13 通过，并能拦截缩小候选池的回退探针）只验证接口契约、时间可见性和回归拦截，不代表真实检索质量。以下真实分区离线聚合指标来自本地冻结快照（不随静态站点发布，也不在普通用户主视图展示）：</p>
-          <div class="table-scroll">
-            <table class="metrics-table">
-              <thead>
-                <tr>
-                  <th scope="col">分区与口径</th>
-                  <th scope="col">查询数</th>
-                  <th scope="col">BM25 R@20</th>
-                  <th scope="col">默认融合 R@20</th>
-                  <th scope="col">Hit@5 / MRR@5</th>
-                  <th scope="col">时间违例</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>Validation（冻结验证集）</td>
-                  <td>205</td>
-                  <td>未绑定</td>
-                  <td>在冻结 validation 实验 artifact 观测到记录（未绑定当前协议清单，不列提升数字）</td>
-                  <td>见本地离线报告</td>
-                  <td>0</td>
-                </tr>
-                <tr>
-                  <td>train 早期时间窗口聚合（非 holdout）</td>
-                  <td>1,074</td>
-                  <td>见本地离线报告</td>
-                  <td><strong>0.6713</strong>（本地实时错误分析口径）</td>
-                  <td>0.4963 / 0.3507</td>
-                  <td>0</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p class="hint">指标绑定边界：根目录本地 comparison_validation.json 为 BM25 自比（delta=0），冻结 validation 实验 artifact 需在当前协议下重跑并通过 build_demo_site 校验绑定后才可宣称对比提升。本地快照单并发实测（24,758 条语料）：默认融合建索引约 19.5 秒、增量内存约 593 MB、P50 98.6 ms / P95 241.3 ms；BM25 回退 P50 30.8 ms / P95 61.3 ms。数据来源为本地开发实测，不承诺任何业务或人工节省数字。</p>
-        </section>
-
-        <section class="about-card about-wide">
-          <h2>如何理解判定、局限与未来路线</h2>
-          <p>“未知”表示证据不足或没有可核对线索，不等于“无关”。常见泛词（例如“错误”“失败”“问题”）或单个通用词的偶然重合，只表示字面接近，不构成重复证据；“证据充分”也只代表存在可供核对的可见线索。请根据可见标题与描述人工核对重复、相似、无关或未知。</p>
-          <ul class="roadmap-list">
-            <li><strong>当前原型局限</strong>：不是 LLM 自然语言推理；无自动合并；无真实人工双评数据；不支持中文分词；无云端账号/鉴权/存储/导出。</li>
-            <li><strong>托管边界</strong>：GitHub Pages 静态托管只发布白名单合成资源，不提供自定义响应头；本机 HTTP 服务另行发送防嵌入响应头。</li>
-            <li><strong>后续路线</strong>：第一阶段完成可解释检索与复核交互原型；下一阶段在受控真实人工样本上验证改写/漏检层（如语义召回与轻量重排），并评估统一版本云端 API、脱敏与审计设计。</li>
-          </ul>
-        </section>
-      </div>
-    </details>
   </main>
 
   <footer class="site-footer">
     <div class="wrap footer-row">
-      <p>IssueLens 第一阶段用户工作台 · 检索辅助原型，非自动合并或 LLM 推理；数据来源与边界见页首标识。</p>
-      <p class="footer-meta">匿名页内复核 · 不保存 · 不导出</p>
+      <p id="source-description">正在确认当前运行模式…</p>
+      <p class="footer-meta">输入仅用于本轮检索</p>
     </div>
   </footer>
 

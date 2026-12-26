@@ -32,8 +32,8 @@ LIVE_DEFAULT_TOP_K = 3
 DEMO_CASE_DEFS: Tuple[Dict[str, Any], ...] = (
     {
         "id": "error-code-match",
-        "label": "错误码匹配",
-        "description": "标题或描述中的错误码在历史工单里再次出现，可直接逐字核对。",
+        "label": "错误码",
+        "description": "新旧工单出现相同错误码，可直接核对。",
         "query_id": "900104",
         "cutoff": "2021-03-01T00:00:00Z",
         "top_k": LIVE_DEFAULT_TOP_K,
@@ -44,7 +44,7 @@ DEMO_CASE_DEFS: Tuple[Dict[str, Any], ...] = (
     {
         "id": "paraphrase",
         "label": "同义改写",
-        "description": "换一种说法描述同一现象，仍能在历史工单中找到措辞不同的相似记录。",
+        "description": "换一种说法描述同一现象。",
         "query_id": "900101",
         "cutoff": "2021-02-01T00:00:00Z",
         "top_k": LIVE_DEFAULT_TOP_K,
@@ -53,8 +53,8 @@ DEMO_CASE_DEFS: Tuple[Dict[str, Any], ...] = (
     },
     {
         "id": "time-cutoff",
-        "label": "时间截止（排除自身、同刻与未来）",
-        "description": "同一时刻、稍后提交或与查询文本相同的工单都不会出现在结果里。",
+        "label": "时间截止",
+        "description": "只比较参考时间之前的历史工单。",
         "query_id": "900109",
         "cutoff": "2021-05-01T00:00:00Z",
         "top_k": LIVE_DEFAULT_TOP_K,
@@ -64,14 +64,14 @@ DEMO_CASE_DEFS: Tuple[Dict[str, Any], ...] = (
     },
     {
         "id": "low-confidence",
-        "label": "低置信",
-        "description": "查询只包含常见虚词、没有明确匹配线索时，提示证据不足并保持未知判定。",
+        "label": "线索不足",
+        "description": "输入信息较少时，结果只供参考。",
         "query": {"title": "the and of", "body": ""},
         # request 保留内部检索夹具；普通 UI 只展示中性、可理解的演示文案，
         # 不显示机械虚词查询原文或词表/内部 ID。
         "display": {
-            "title": "演示工单：信息不足的模糊描述",
-            "body": "这条合成演示输入只包含常见虚词，没有具体现象或可核对线索，用于展示证据不足时的未知判定。",
+            "title": "Application will not start",
+            "body": "It stopped opening after last update; no message is shown.",
         },
         "cutoff": LIVE_DEFAULT_CUTOFF,
         "top_k": LIVE_DEFAULT_TOP_K,
@@ -80,8 +80,8 @@ DEMO_CASE_DEFS: Tuple[Dict[str, Any], ...] = (
     },
     {
         "id": "no-history",
-        "label": "无历史结果",
-        "description": "参考时间早于所有历史工单时没有可比较对象，只能给出未知结论。",
+        "label": "无历史记录",
+        "description": "参考时间之前没有可比较的历史工单。",
         "query_id": "900118",
         "cutoff": "2020-01-01T00:00:00Z",
         "top_k": LIVE_DEFAULT_TOP_K,

@@ -1,13 +1,14 @@
-// 本机同源 live 数据源：只调用同源 GET ready 与 POST search。
+// 本机同源 live 数据源，含可选的本机复核历史。
 // 请求失败/超时/未就绪/HTTP 错误都抛出固定错误码，由上层展示错误状态；
 // 这里绝不会回退到静态 demo bundle，避免 API 中断被静默回放为成功。
 
 export class LiveRequestError extends Error {
-  constructor(code, status = null) {
+  constructor(code, status = null, detail = "") {
     super(code);
     this.name = "LiveRequestError";
     this.code = code;
     this.status = status;
+    this.detail = typeof detail === "string" ? detail : "";
   }
 }
 
@@ -45,7 +46,10 @@ export function createLiveClient(options = {}) {
     }
   }
 
-  async function request(relative, init = {}) {
+  async function request(relative, init = {}, timeoutOverride = null) {
+    const effectiveTimeout = Number.isFinite(timeoutOverride) && timeoutOverride > 0
+      ? timeoutOverride
+      : timeoutMs;
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     let timer = null;
     let timedOut = false;
@@ -60,7 +64,7 @@ export function createLiveClient(options = {}) {
           }
         }
         reject(new LiveRequestError("timeout"));
-      }, timeoutMs);
+      }, effectiveTimeout);
     });
     // 单个超时覆盖 fetch 以及响应体读取（包括错误响应体）；只有整个操作结束或失败
     // 才在下面的 finally 清除 timer，避免响应头先到、body 永远 pending 时无限 loading。
@@ -95,16 +99,32 @@ export function createLiveClient(options = {}) {
           payload = null;
         }
         const errorCode = payload && typeof payload.error === "string" ? payload.error : "";
+        const detail = payload && typeof payload.detail === "string" ? payload.detail : "";
         if (status === 413 || errorCode === "payload_too_large") {
-          throw new LiveRequestError("payload_too_large", status);
+          throw new LiveRequestError("payload_too_large", status, detail);
+        }
+        if (status === 503 && errorCode === "review_unavailable") {
+          throw new LiveRequestError(errorCode, status, detail);
+        }
+        if (status === 503 && errorCode === "dataset_unavailable") {
+          throw new LiveRequestError(errorCode, status, detail);
         }
         if (status === 503 || errorCode === "not_ready") {
-          throw new LiveRequestError("not_ready", status);
+          throw new LiveRequestError("not_ready", status, detail);
+        }
+        if (status === 400 && errorCode === "invalid_dataset") {
+          throw new LiveRequestError(errorCode, status, detail);
+        }
+        if (status === 404 && errorCode === "dataset_not_found") {
+          throw new LiveRequestError(errorCode, status, detail);
         }
         if (status === 400) {
-          throw new LiveRequestError("invalid_request", status);
+          throw new LiveRequestError("invalid_request", status, detail);
         }
-        throw new LiveRequestError("http_error", status);
+        if (status === 409 && ["review_expired", "review_conflict"].includes(errorCode)) {
+          throw new LiveRequestError(errorCode, status, detail);
+        }
+        throw new LiveRequestError("http_error", status, detail);
       }
       let data;
       try {
@@ -173,5 +193,47 @@ export function createLiveClient(options = {}) {
     });
   }
 
-  return { mode: "live", checkReady, search, health };
+  function reviewHistory() {
+    return request("workbench/reviews", { cache: "no-store" });
+  }
+
+  function saveReview(payload) {
+    return request("workbench/reviews", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  function listDatasets() {
+    return request("workbench/datasets", { cache: "no-store" });
+  }
+
+  function importDataset(filename, content) {
+    return request("workbench/dataset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ filename, content }),
+    }, 30000);
+  }
+
+  function selectDataset(datasetId) {
+    return request("workbench/dataset/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ dataset_id: datasetId }),
+    }, 30000);
+  }
+
+  return {
+    mode: "live",
+    checkReady,
+    search,
+    health,
+    reviewHistory,
+    saveReview,
+    listDatasets,
+    importDataset,
+    selectDataset,
+  };
 }

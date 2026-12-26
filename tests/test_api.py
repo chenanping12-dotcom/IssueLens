@@ -250,7 +250,9 @@ class SearchServiceContractTest(unittest.TestCase):
         self.assertEqual(ok["status"], "ok")
         self.assertFalse(ok["low_confidence"])
         evidence = ok["results"][0]["evidence"]
-        self.assertEqual(set(evidence), {"title", "snippet"})
+        self.assertEqual(set(evidence), {"title", "snippet", "created_utc", "source"})
+        self.assertEqual(evidence["source"], "合成演示夹具")
+        self.assertRegex(evidence["created_utc"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
         self.assertLessEqual(len(evidence["title"]), api.MAX_EVIDENCE_TITLE_CHARS)
         self.assertLessEqual(len(evidence["snippet"]), api.MAX_EVIDENCE_SNIPPET_CHARS)
         self.assertNotIn("\n", evidence["snippet"])
@@ -280,6 +282,8 @@ class SearchServiceContractTest(unittest.TestCase):
         )
         self.assertEqual(payload["results"][0]["id"], "1")
         evidence = payload["results"][0]["evidence"]
+        self.assertEqual(evidence["created_utc"], "2020-01-01T00:00:00Z")
+        self.assertEqual(evidence["source"], "reports.jsonl")
         self.assertEqual(len(evidence["title"]), api.MAX_EVIDENCE_TITLE_CHARS)
         self.assertEqual(len(evidence["snippet"]), api.MAX_EVIDENCE_SNIPPET_CHARS)
         self.assertTrue(evidence["snippet"].endswith("…"))
@@ -416,7 +420,12 @@ class SearchHttpTest(unittest.TestCase):
         for item in payload["results"]:
             self.assertLess(self.rows[item["id"]]["_created"], cutoff_dt)
             self.assertEqual(set(item), {"rank", "id", "score", "evidence"})
-            self.assertEqual(set(item["evidence"]), {"title", "snippet"})
+            self.assertEqual(
+                set(item["evidence"]), {"title", "snippet", "created_utc", "source"}
+            )
+            self.assertEqual(item["evidence"]["created_utc"], self.rows[item["id"]]["created_utc"])
+            self.assertEqual(item["evidence"]["source"], "合成演示夹具")
+            self.assertLess(item["evidence"]["created_utc"], cutoff)
             self.assertLessEqual(len(item["evidence"]["snippet"]), api.MAX_EVIDENCE_SNIPPET_CHARS)
         # 新工单本身不在语料中；900109 创建于 05-01，早于 05-02 截止时刻，因此可作为候选。
         self.assertIsInstance(next(item for item in payload["results"] if item["id"] == "900109"), dict)
@@ -711,6 +720,8 @@ class SearchCliTest(unittest.TestCase):
         self.assertEqual(set(payload["results"][0]), {"rank", "id", "score", "evidence"})
         for item in payload["results"]:
             self.assertLess(self.rows[item["id"]]["_created"], _parse_utc(cutoff))
+            self.assertEqual(item["evidence"]["created_utc"], self.rows[item["id"]]["created_utc"])
+            self.assertEqual(item["evidence"]["source"], "合成演示夹具")
 
         code, stdout, stderr = _run_cli(base + ["--retriever", "bm25"])
         self.assertEqual(code, 0, stderr)

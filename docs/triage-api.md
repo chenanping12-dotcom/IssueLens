@@ -89,7 +89,12 @@ validation 与 train rolling window**，没有运行、读取或调节 holdout�
       "rank": 1,
       "id": "900002",
       "score": 0.032787,
-      "evidence": {"title": "Pinned tabs vanish after restart", "snippet": "All pinned tabs are lost when the browser is restarted. ..."}
+      "evidence": {
+        "title": "Pinned tabs vanish after restart",
+        "snippet": "All pinned tabs are lost when the browser is restarted. ...",
+        "created_utc": "2020-02-01T00:00:00Z",
+        "source": "合成演示夹具"
+      }
     }
   ]
 }
@@ -103,9 +108,13 @@ validation 与 train rolling window**，没有运行、读取或调节 holdout�
   与 tokenizer/回放/流水线依赖源码哈希；`candidate_sha256` 给出冻结候选身份；
   `retriever` 给出规范名称。`/search` 不返回 `total_reports` 等全库总数字段；
   `candidate_count` 只表示截止时刻前可见历史条数。
-- **最小证据**。`include_evidence=true` 时每项附加 `evidence.title`（最多 200 字符）与
-  `evidence.snippet`（正文空白归一后最多 240 字符，超长以 `…` 结尾）；不含完整正文、
-  解决时间、状态或任何标签字段。默认关闭。
+- **最小证据**。`include_evidence=true` 时每项附加 `evidence.title`（最多 200 字符）、
+  `evidence.snippet`（正文空白归一后最多 240 字符，超长以 `…` 结尾）、
+  `evidence.created_utc`（该候选在语料中的创建时间，用于与截止时间核对）与
+  `evidence.source`（可展示的数据集/来源标签，最多 160 字符：canonical 为“合成演示夹具”，
+  导入/本机数据集为清洗后的文件名，不含本机路径）；不含完整正文、解决时间、状态或任何
+  标签字段，也不含 `rank`/`score`/内部哈希等诊断键。默认关闭；`include_evidence=false`
+  时 `results` 仍严格只有 `rank/id/score`。
 - **状态字段**。`status` 取值：
   - `ok`：有结果且最高分不低于低置信阈值；
   - `low_confidence`：有结果但最高分低于阈值（单一真源：`issuelens.api.LOW_CONFIDENCE_THRESHOLDS`，
@@ -133,6 +142,8 @@ validation 与 train rolling window**，没有运行、读取或调节 holdout�
 | `GET /query/<query_id>?top_k=10&text=1` | 保留的 query_id 回放 API |
 | `POST /query` | JSON `{"query_id": "...", "top_k": 10, "include_text": true}`，字段严格白名单 |
 | `POST /search` | 新工单 triage 检索，见上节 |
+| `GET /workbench/reviews` | 已启用本机历史且当前数据集可绑定的工作台返回最近 25 轮保存记录。JSON 外层字段为 `reviews`；每条 `decisions` 在读取时按当前语料附加 `candidate_title` 与 `candidate_created_utc`（不写回 SQLite，不返回正文）。 |
+| `POST /workbench/reviews` | 使用当轮 `review_id` 保存候选序号与判定。首次保存返回 201，重试同一判定返回 200。JSON 外层字段为 `review`。 |
 
 静态工作台与 `serve` 的既有 API 共用同一服务，`POST` 静态路由返回 405。
 `workbench` 子命令默认挂载 canonical 合成夹具，用于打开本机同源 live 工作台；显式
@@ -141,9 +152,15 @@ validation 与 train rolling window**，没有运行、读取或调节 holdout�
 合成标识。只有语料字节哈希等于固定 canonical 合成夹具 SHA-256 才标记
 `synthetic_fixture`；本地真实语料（`data/processed/reports.jsonl`）标记为
 `local_real`；无路径/内存语料或未知/矛盾来源继承 fail closed 为 `unknown/false/false`。
-普通用户界面经前端 adapter 只展示产品结果契约，不渲染原始分数/哈希/候选池/真实编号。
-当前界面与静态发布均无账号、云端存储、上传或导出能力，未来云部署需另行设计鉴权、
-脱敏与审计。静态 GitHub Pages 回放只使用 `scripts/build_demo_site.py` 用真实
+普通用户界面经前端 adapter 只展示候选、可核对的业务工单编号/来源/创建时间、匹配线索、
+复核选项与下一步，不渲染原始分数、哈希、候选池、内部诊断键或固定场景内部查询编号。
+本机 live 的本地文本导入完全在浏览器内读取 `.txt`/`.md`/`.text` 文件并填入表单，
+不新增上传路由，也不会自动发起检索；服务端只看到用户随后提交的普通 `POST /search`。
+启用本机历史且当前数据集可绑定的工作台在顶部提供“复核历史”入口，按需请求
+`GET /workbench/reviews`；静态回放不显示入口，静态页面不会请求历史路由。当前界面与
+静态发布均无账号、云端存储、上传或导出能力，未来云部署需另行设计鉴权、脱敏与审计。
+静态 GitHub Pages 回放只使用
+`scripts/build_demo_site.py` 用真实
 `RetrievalService` 生成的合成 bundle 与白名单清单，且构建与浏览器都强制核验 canonical
 合成夹具哈希与来源字段，自定义/真实语料不能生成或通过公开静态包（详见
 [第一阶段用户工作台](user-workbench.md)）。本机/自托管
@@ -165,9 +182,22 @@ meta CSP 中的 `frame-ancestors` 按规范会被忽略（已从 meta 移除）�
 `Dockerfile` 用 OCI/自定义 LABEL 写入同一默认检索器名称、版本、运行时哈希与候选哈希，
 作为构建元数据。
 
+通过 `workbench --local-reviews` 启用本机历史时，`/health` 和 `/ready` 额外返回
+`local_reviews: true`。带 `include_evidence: true` 且状态为 `ok` 的 `/search` 响应
+会获得 `review_id`。保存 JSON 例如
+`{"review_id":"当轮搜索返回的编号","decisions":[{"rank":1,"verdict":"similar"}]}`。
+允许 `duplicate`、`similar`、`irrelevant`、`unknown`。后端按本轮服务端的序号对应关系
+记录候选 ID，拒绝未返回的序号与重复序号。历史记录携带语料和检索身份及两个 UTC 时间。
+
+保存冲突或未保存的检索上下文失效返回 409，存储不可用返回 503。本机复核仅对本机
+`Host`、同源 `Origin` 且带有可识别数据集 ID（canonical 合成夹具或本机工单数据集）的
+工作台开放；没有 `Origin` 的本机命令行请求可直接调用。复核按 `dataset_id` 绑定，
+切换数据集后旧回执不会混入新数据集。
+更详细的存储位置和操作步骤见[本机复核历史](user-workbench.md#本机复核历史)。
+
 ## 4. 本机安全边界与日志
 
-- 服务默认只绑定 `127.0.0.1`；只读；**无鉴权、无 TLS**，不具备公网安全能力。
+- 服务默认只绑定 `127.0.0.1`，检索保持只读；可选的本机复核路由只写应用历史数据库。服务**无鉴权、无 TLS**，不具备公网安全能力。
   只能在本机回环或隔离的受信环境使用，不要发布到公网或不可信网络。
 - `serve` 默认向 stderr 输出 JSON 行访问日志，字段只有
   `event/method/path/status`；不记录请求标题、正文、query 参数或标签。

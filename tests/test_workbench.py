@@ -20,17 +20,25 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from pathlib import Path
 
-from issuelens import api, config, webapp, workbench
+from issuelens import api, config, local_datasets, webapp, workbench
 from issuelens.__main__ import main as cli_main
 
 CORPUS_PATH = config.resolve_fixtures_dir() / "corpus.jsonl"
 WEB_ROOT = webapp.web_root()
 
 
-def _start_server(corpus_path: Path, *, retriever: str = "stage2"):
+def _start_server(
+    corpus_path: Path,
+    *,
+    retriever: str = "stage2",
+    review_path: Path | None = None,
+    dataset_name: str | None = None,
+    local_datasets_dir: Path | None = None,
+):
     events = []
     server = api.create_server(
         corpus_path=corpus_path,
@@ -38,6 +46,9 @@ def _start_server(corpus_path: Path, *, retriever: str = "stage2"):
         port=0,
         retriever=retriever,
         access_log=events.append,
+        review_path=review_path,
+        dataset_name=dataset_name,
+        local_datasets_dir=local_datasets_dir,
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -167,6 +178,17 @@ class DemoBundleContractTest(unittest.TestCase):
                 diff = workbench._first_difference(live_response, case["response"])
                 self.assertIsNone(diff, diff)
                 self.assertEqual(case["response"], live_response)
+                for item in case["response"]["results"]:
+                    self.assertEqual(
+                        set(item["evidence"]),
+                        {"title", "snippet", "created_utc", "source"},
+                    )
+                    self.assertEqual(item["evidence"]["source"], "合成演示夹具")
+                    self.assertRegex(
+                        item["evidence"]["created_utc"],
+                        r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$",
+                    )
+                    self.assertLess(item["evidence"]["created_utc"], request["cutoff"])
 
         # 固定场景真实行为断言（防止未来漂移后仍沿用旧 bundle）。
         cases = workbench.bundle_cases_by_id(self.bundle)
@@ -174,6 +196,10 @@ class DemoBundleContractTest(unittest.TestCase):
         self.assertEqual(error_code["response"]["status"], "ok")
         self.assertEqual(error_code["response"]["results"][0]["id"], "900003")
         self.assertIn("ERR_PROXY_114", error_code["response"]["results"][0]["evidence"]["snippet"])
+        self.assertEqual(
+            error_code["response"]["results"][0]["evidence"]["created_utc"],
+            "2020-03-01T00:00:00Z",
+        )
         paraphrase = cases["paraphrase"]
         self.assertEqual(paraphrase["response"]["status"], "ok")
         self.assertEqual(paraphrase["response"]["results"][0]["id"], "900002")
@@ -504,8 +530,12 @@ class DemoBundleContractTest(unittest.TestCase):
         for forbidden_claim in ("0.4268", "0.5707", "+0.1439", "0.0951", "0.1951", "零外部推理成本"):
             self.assertNotIn(forbidden_claim, html_text)
             self.assertNotIn(forbidden_claim, demo_doc)
-        self.assertIn("train 早期时间窗口聚合（非 holdout）", html_text)
-        self.assertIn("当前未调用外部模型服务", html_text)
+        # 用户页只保留查重任务本身，不再承载评测、技术视图或面试演示叙事。
+        for forbidden_narrative in (
+            "train 早期时间窗口聚合", "当前未调用外部模型服务", "聚合评测", "面试",
+            "技术说明", "评测", "策略", "分数", "演示脚本", "架构图",
+        ):
+            self.assertNotIn(forbidden_narrative, html_text)
         self.assertIn("train 早期时间窗口聚合（非 holdout", demo_doc)
         self.assertIn("当前未调用外部模型服务", demo_doc)
         manifest = workbench.verify_release(WEB_ROOT)
@@ -811,9 +841,11 @@ class WorkbenchServerTest(unittest.TestCase):
         self.assertIn("header", by_tag)
         self.assertIn("footer", by_tag)
         self.assertIn("form", by_tag)
-        self.assertEqual(len(by_tag.get("label", [])), 3)
+        self.assertEqual(len(by_tag.get("label", [])), 4)
         label_for = {attrs.get("for") for attrs in by_tag["label"]}
-        self.assertTrue({"query-title", "query-description", "query-cutoff"} <= label_for)
+        self.assertTrue(
+            {"query-title", "query-description", "query-cutoff", "dataset-select"} <= label_for
+        )
         input_by_id = {
             attrs.get("id"): attrs for tag in ("input", "textarea") for attrs in by_tag.get(tag, [])
         }
@@ -866,10 +898,16 @@ class WorkbenchServerTest(unittest.TestCase):
         self.assertTrue(results)
         self.assertEqual(results[0].get("aria-labelledby"), "results-heading")
         self.assertEqual(results[0].get("aria-busy"), "false")
-        abouts = [attrs for attrs in by_tag["details"] if attrs.get("id") == "about"]
-        self.assertTrue(abouts)
-        self.assertNotIn("open", abouts[0])
-        self.assertTrue(by_tag.get("summary"))
+        # 用户页不再包含技术/面试/评测/教程式区块与视图切换。
+        for removed_id in (
+            "about", "tech-showcase", "view-user", "view-tech", "hero-tech-cta",
+            "hero-cta", "workflow-strip",
+        ):
+            self.assertFalse(
+                any(attrs.get("id") == removed_id for _tag, attrs in tags),
+                f"removed element {removed_id} still present",
+            )
+        self.assertFalse(any("script-jump" in attrs.get("class", "") for attrs in by_tag.get("button", [])))
         for tag_name in ("script", "link"):
             for attrs in by_tag.get(tag_name, []):
                 self.assertNotIn("onclick", attrs)
@@ -893,8 +931,6 @@ class WorkbenchServerTest(unittest.TestCase):
         self.assertIn("min-width: 0", css)
         self.assertIn('input[aria-invalid="true"]', css)
         self.assertIn("min-height: 2.75rem", css)
-        self.assertIn("鉴权", html)
-        self.assertIn("云端", html)
         # 320px 下不出现超过视口的固定宽度。
         fixed_widths = [
             int(match.group(1))
@@ -902,18 +938,45 @@ class WorkbenchServerTest(unittest.TestCase):
         ]
         self.assertTrue(all(width <= 320 for width in fixed_widths), fixed_widths)
 
-        # 主界面与关于区：合成边界、页内匿名复核、低置信/无结果说明。
-        self.assertIn("合成", text)
-        self.assertIn("不保存", text)
-        self.assertIn("不导出", text)
-        self.assertIn("聚合评测", text)
-        self.assertIn("证据不足", html)
-        self.assertIn("未知", html)
+        # 首屏一句话说明用途；语言支持与静态/实时范围按实际能力陈述。
+        self.assertIn("输入工单标题和描述，查找可能重复或相似的历史工单。", text)
+        self.assertIn("当前仅支持英文工单检索", text)
+        self.assertIn("暂不支持中文分词", text)
+        self.assertIn("文件只在浏览器内读取，不会上传", text)
+        self.assertIn("第一行非空文本作为标题", text)
+        self.assertIn("仅支持 .txt / .md / .text", app_js)
+        self.assertIn("固定 5 个只读示例", text)
+        self.assertIn("公开静态回放（只读）", text)
+        self.assertIn("不支持自由输入、导入数据集或保存复核", text)
+        # 当前数据集与可复制的本机工单导入示例。
+        self.assertIn('id="dataset-card"', html)
+        self.assertIn('id="dataset-name"', html)
+        self.assertIn('id="dataset-meta"', html)
+        self.assertIn('id="dataset-toggle"', html)
+        self.assertIn('id="dataset-panel"', html)
+        self.assertIn('id="dataset-example"', html)
+        self.assertIn('id="copy-dataset-example"', html)
+        self.assertIn('id="dataset-file"', html)
+        self.assertIn('id="dataset-import-status"', html)
+        self.assertIn('"created_utc":"2024-01-05T09:00:00Z"', text)
+        self.assertIn("ERR_PROXY_114", text)
+        self.assertIn("文件内容只发送到本机工作台并保存在本机应用数据目录", text)
+        self.assertIn("复核记录与该数据集绑定", text)
+        # 复核默认留在页内。只有经过 live 来源检查才显示保存按钮与历史入口。
+        for element_id in ("save-review", "review-history", "history-toggle"):
+            attrs = next(attrs for _tag, attrs in tags if attrs.get("id") == element_id)
+            self.assertIn("hidden", attrs)
+        self.assertIn("工单输入与正文不入库", text)
         self.assertIn("下一步", html)
         self.assertIn("role=\"alert\"", html)
         self.assertIn('id="source-description"', html)
-        for term in ("不可信",):
+        self.assertIn('id="language-note"', html)
+        self.assertIn('id="import-button"', html)
+        self.assertIn('id="import-file"', html)
+        self.assertNotIn("不可信", html)
+        for term in ("面试", "技术说明", "评测", "策略", "分数"):
             self.assertNotIn(term, html)
+            self.assertNotIn(term, app_js)
         # 普通 UI/脚本不包含低置信夹具原查询文本或内部查询 ID。
         for source_text in (html, app_js, contract_js):
             self.assertNotIn("the and of", source_text)
@@ -1011,18 +1074,949 @@ class WorkbenchServerTest(unittest.TestCase):
         env["ISSUELENS_WEB_DIR"] = str(WEB_ROOT)
         env["ISSUELENS_BROWSER_PATH"] = browser
         script = config.PROJECT_ROOT / "tests" / "workbench_browser_test.mjs"
-        result = subprocess.run(
-            [node, str(script)],
-            cwd=str(config.PROJECT_ROOT),
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=120,
-        )
+        with tempfile.TemporaryDirectory() as tmp:
+            server, thread, base, _events = _start_server(CORPUS_PATH, review_path=Path(tmp) / "reviews.sqlite3")
+            try:
+                env["ISSUELENS_LIVE_REVIEW_URL"] = base
+                result = subprocess.run(
+                    [node, str(script)],
+                    cwd=str(config.PROJECT_ROOT),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=120,
+                )
+            finally:
+                _stop_server(server, thread)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("workbench browser tests passed", result.stdout)
+
+
+class LocalReviewHistoryTest(unittest.TestCase):
+    SEARCH = {
+        "title": "Pinned tabs lost after restart", "body": "temporary body marker",
+        "cutoff": "2021-05-01T00:00:00Z", "top_k": 3, "include_evidence": True,
+    }
+
+    @contextlib.contextmanager
+    def server(self, path: Path | None):
+        server, thread, base, events = _start_server(CORPUS_PATH, review_path=path)
+        try:
+            yield base, events
+        finally:
+            _stop_server(server, thread)
+
+    def test_saves_one_immutable_record_and_reads_it_after_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "reviews.sqlite3"
+            with self.server(path) as (base, events):
+                route = base + api.REVIEW_PATH
+                self.assertEqual(json.loads(_request(route)[2]), {"reviews": []})
+                self.assertFalse(path.exists())
+                status, _, body = _post_json(base + "/search", self.SEARCH)
+                self.assertEqual(status, 200)
+                search = json.loads(body)
+                payload = {
+                    "review_id": search["review_id"],
+                    "decisions": [{"rank": 1, "verdict": "duplicate"}],
+                }
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    responses = list(pool.map(lambda _: _post_json(route, payload), range(2)))
+                self.assertEqual(sorted(status for status, _, _ in responses), [200, 201])
+                self.assertEqual(responses[0][2], responses[1][2])
+                saved = json.loads(responses[0][2])["review"]
+                self.assertEqual(saved["decisions"], [{
+                    "rank": 1, "candidate_id": search["results"][0]["id"], "verdict": "duplicate",
+                }])
+                self.assertEqual(saved["retrieval_sha256"], search["retrieval_sha256"])
+                self.assertEqual(saved["corpus_sha256"], api.CANONICAL_SYNTHETIC_CORPUS_SHA256)
+                self.assertEqual(saved["data_origin"], "synthetic_fixture")
+                self.assertEqual(saved["returned_candidates"], len(search["results"]))
+                self.assertNotIn(self.SEARCH["title"], json.dumps(saved))
+                self.assertNotIn(self.SEARCH["body"], json.dumps(saved))
+                self.assertNotIn(self.SEARCH["body"].encode(), path.read_bytes())
+                self.assertTrue(any(event["path"] == api.REVIEW_PATH for event in events))
+                self.assertNotIn(payload["review_id"], json.dumps(events))
+                self.assertEqual(_request(base + "/workbench-reviews.sqlite3")[0], 404)
+                self.assertNotIn("review_id", _request(base + "/data/demo_bundle.json")[2].decode())
+                changed = {**payload, "decisions": [{"rank": 1, "verdict": "unknown"}]}
+                self.assertEqual(json.loads(_post_json(route, changed)[2])["error"], "review_conflict")
+                unsaved = json.loads(_post_json(base + "/search", self.SEARCH)[2])["review_id"]
+            with self.server(path) as (base, _):
+                route = base + api.REVIEW_PATH
+                recent = json.loads(_request(route)[2])["reviews"]
+                self.assertEqual(len(recent), 1)
+                self.assertEqual(
+                    {key: value for key, value in recent[0].items() if key != "decisions"},
+                    {key: value for key, value in saved.items() if key != "decisions"},
+                )
+                self.assertEqual(recent[0]["decisions"], [{
+                    "rank": 1,
+                    "candidate_id": search["results"][0]["id"],
+                    "verdict": "duplicate",
+                    "candidate_title": "Pinned tabs vanish after restart",
+                    "candidate_created_utc": "2020-02-01T00:00:00Z",
+                }])
+                # 候选标题只在读取时按当前语料解析，不写入 SQLite，也不返回正文。
+                self.assertNotIn("Pinned tabs vanish after restart".encode(), path.read_bytes())
+                self.assertEqual(_post_json(route, payload)[0], 200)
+                expired = {**payload, "review_id": unsaved}
+                status, _, body = _post_json(route, expired)
+                self.assertEqual((status, json.loads(body)["error"]), (409, "review_expired"))
+
+    def test_review_gates_reject_invalid_submissions_and_sources(self):
+        with self.server(None) as (base, _):
+            self.assertEqual(_request(base + api.REVIEW_PATH)[0], 404)
+            self.assertNotIn("review_id", json.loads(_post_json(base + "/search", self.SEARCH)[2]))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "reviews.sqlite3"
+            api_service = api.RetrievalService(api.ReplayCorpus.from_reports_jsonl(CORPUS_PATH))
+            with self.assertRaisesRegex(ValueError, "数据集"):
+                api.create_server(service=api_service, review_path=path)
+            with self.assertRaisesRegex(ValueError, "127.0.0.1"):
+                api.create_server(corpus_path=CORPUS_PATH, host="0.0.0.0", review_path=path)
+            with self.server(path) as (base, _):
+                route = base + api.REVIEW_PATH
+                search = json.loads(_post_json(base + "/search", self.SEARCH)[2])
+                payload = {
+                    "review_id": search["review_id"], "decisions": [{"rank": 1, "verdict": "similar"}],
+                }
+                body = json.dumps(payload).encode()
+                for headers in ({"Origin": "https://example.test"}, {"Host": "example.test"}):
+                    with self.subTest(headers=headers):
+                        self.assertEqual(_request(route, headers=headers)[0], 404)
+                        self.assertEqual(_request(route, method="POST", body=body, headers={
+                            "Content-Type": "application/json", **headers,
+                        })[0], 404)
+                self.assertEqual(_request(route, method="POST", body=body)[0], 415)
+                for bad in (
+                    {**payload, "title": "unwanted text"},
+                    {**payload, "decisions": [{"rank": 99, "verdict": "unknown"}]},
+                    {**payload, "decisions": payload["decisions"] * 2},
+                ):
+                    self.assertEqual(_post_json(route, bad)[0], 400)
+                no_history = {**self.SEARCH, "cutoff": "2020-01-01T00:00:00Z"}
+                self.assertNotIn("review_id", json.loads(_post_json(base + "/search", no_history)[2]))
+                self.assertEqual(json.loads(_request(route)[2]), {"reviews": []})
+                self.assertFalse(path.exists())
+
+    def test_storage_error_keeps_search_available(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "invalid.sqlite3"
+            path.write_text("invalid database", encoding="utf-8")
+            with self.server(path) as (base, _):
+                search_status, _, body = _post_json(base + "/search", self.SEARCH)
+                self.assertEqual(search_status, 200)
+                payload = {
+                    "review_id": json.loads(body)["review_id"], "decisions": [{"rank": 1, "verdict": "unknown"}],
+                }
+                route = base + api.REVIEW_PATH
+                for response in (_request(route), _post_json(route, payload)):
+                    status, _, body = response
+                    self.assertEqual((status, json.loads(body)["error"]), (503, "review_unavailable"))
+                    self.assertNotIn(path.name.encode(), body)
+
+
+class LocalDatasetParserTest(unittest.TestCase):
+    ROWS = [
+        {
+            "id": "101",
+            "created_utc": "2024-01-10T10:00:00Z",
+            "title": "Upload timeout with ERR_UPLOAD_500",
+            "body": "Uploads fail with ERR_UPLOAD_500 when payload exceeds 8 MB.",
+        },
+        {
+            "id": "102",
+            "created_utc": "2024-02-01T09:00:00Z",
+            "title": "Pinned tabs lost after restart",
+            "body": "Pinned tabs are lost when the browser restarts.",
+        },
+    ]
+
+    def _jsonl(self, rows):
+        return "\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n"
+
+    def test_jsonl_json_and_csv_share_canonical_identity(self):
+        rows = self.ROWS
+        from_jsonl = local_datasets.parse_dataset(self._jsonl(rows), "team.jsonl")
+        from_jsonl_reordered = local_datasets.parse_dataset(
+            self._jsonl(list(reversed(rows))), "another-name.jsonl"
+        )
+        from_csv = local_datasets.parse_dataset(
+            "id,created_utc,title,body\r\n" + "\r\n".join(
+                f'{row["id"]},{row["created_utc"]},"{row["title"]}","{row["body"]}"'
+                for row in rows
+            ) + "\r\n",
+            "team.csv",
+        )
+        from_json_array = local_datasets.parse_dataset(
+            json.dumps(rows, ensure_ascii=False), "team.json"
+        )
+        from_json_object = local_datasets.parse_dataset(
+            json.dumps({"tickets": rows}, ensure_ascii=False), "team.json"
+        )
+        ids = {
+            from_jsonl["dataset_id"],
+            from_jsonl_reordered["dataset_id"],
+            from_csv["dataset_id"],
+            from_json_array["dataset_id"],
+            from_json_object["dataset_id"],
+        }
+        self.assertEqual(len(ids), 1, ids)
+        summary = from_jsonl["summary"]
+        self.assertEqual(summary["reports"], 2)
+        self.assertEqual(summary["time_min"], "2024-01-10T10:00:00Z")
+        self.assertEqual(summary["time_max"], "2024-02-01T09:00:00Z")
+        # 同一集合不同文件名不改变内容身份；名称只用于展示。
+        self.assertEqual(from_jsonl["dataset_name"], "team.jsonl")
+
+    def test_rejects_out_of_bounds_and_invalid_fields(self):
+        row = self.ROWS[0]
+        cases = [
+            (self._jsonl([{**row, "extra": "x"}]), "字段不符"),
+            (self._jsonl([{**row, "title": "x" * 513}]), "title"),
+            (self._jsonl([{**row, "body": "x" * 8193}]), "body"),
+            (self._jsonl([{**row, "body": ""}]), "ok-empty-body"),
+            (self._jsonl([{**row, "id": "TCK-1"}]), "id"),
+            (self._jsonl([{**row, "id": 101}]), "字符串"),
+            (self._jsonl([{**row, "title": ""}]), "title"),
+            (self._jsonl([{**row, "created_utc": "2024-01-10T10:00:00"}]), "created_utc"),
+            (self._jsonl([
+                row, {**row, "created_utc": "2024-01-11T00:00:00Z"},
+            ]), "重复"),
+            ("{bad json}\n", "JSON"),
+            (self._jsonl([{**row, "body": "x" * (2 * 1024 * 1024)}]), "2 MB"),
+        ]
+        for content, needle in cases:
+            if needle == "ok-empty-body":
+                parsed = local_datasets.parse_dataset(content, "team.jsonl")
+                self.assertEqual(parsed["summary"]["reports"], 1)
+                continue
+            with self.subTest(needle=needle):
+                with self.assertRaisesRegex(local_datasets.DatasetImportError, needle):
+                    local_datasets.parse_dataset(content, "team.jsonl")
+        too_many = "".join(
+            json.dumps({"id": str(2000 + index), "created_utc": "2024-01-01T00:00:00Z",
+                        "title": "t", "body": "b"}) + "\n"
+            for index in range(2001)
+        )
+        with self.assertRaisesRegex(local_datasets.DatasetImportError, "2000"):
+            local_datasets.parse_dataset(too_many, "team.jsonl")
+        with self.assertRaisesRegex(local_datasets.DatasetImportError, "仅支持"):
+            local_datasets.parse_dataset("[]", "team.xlsx")
+        with self.assertRaisesRegex(local_datasets.DatasetImportError, "没有可用"):
+            local_datasets.parse_dataset("\n\n", "team.jsonl")
+
+    def test_checked_in_example_matches_copyable_ui_example(self):
+        example = config.PROJECT_ROOT / "examples" / "team_tickets.jsonl"
+        parsed = local_datasets.parse_dataset_file(example)
+        self.assertEqual(parsed["dataset_name"], "team_tickets.jsonl")
+        self.assertEqual(parsed["summary"]["reports"], 3)
+        self.assertEqual(parsed["summary"]["time_min"], "2024-01-05T09:00:00Z")
+        self.assertEqual(parsed["summary"]["time_max"], "2024-03-01T08:15:00Z")
+        html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        for row in parsed["rows"]:
+            compact = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+            self.assertIn(compact, html)
+
+    def test_store_load_and_list_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "datasets"
+            parsed = local_datasets.parse_dataset(self._jsonl(self.ROWS), "team.jsonl")
+            tickets, meta = local_datasets.store_dataset(parsed, root)
+            self.assertEqual(meta["dataset_id"], parsed["dataset_id"])
+            self.assertEqual(meta["dataset_name"], "team.jsonl")
+            self.assertEqual(meta["data_origin"], "custom_corpus")
+            loaded_path, loaded_meta = local_datasets.load_dataset(parsed["dataset_id"], root)
+            self.assertEqual(loaded_path, tickets)
+            self.assertEqual(loaded_meta["dataset_id"], parsed["dataset_id"])
+            listed = local_datasets.list_datasets(root)
+            self.assertEqual([item["dataset_id"] for item in listed], [parsed["dataset_id"]])
+            self.assertNotIn("Upload timeout", json.dumps(listed))
+            with self.assertRaises(local_datasets.DatasetImportError):
+                local_datasets.load_dataset("../escape", root)
+
+
+class LocalDatasetWorkflowTest(unittest.TestCase):
+    ROWS = [
+        {
+            "id": "101",
+            "created_utc": "2024-01-10T10:00:00Z",
+            "title": "Upload timeout with ERR_UPLOAD_500",
+            "body": "Uploads fail with ERR_UPLOAD_500 when payload exceeds 8 MB.",
+        },
+        {
+            "id": "102",
+            "created_utc": "2024-02-01T09:00:00Z",
+            "title": "Pinned tabs lost after restart",
+            "body": "Pinned tabs are lost when the browser restarts.",
+        },
+        {
+            "id": "103",
+            "created_utc": "2024-02-01T09:00:00Z",
+            "title": "Same-time ticket must stay hidden",
+            "body": "Created at the exact cutoff; strict time boundary hides it.",
+        },
+        {
+            "id": "104",
+            "created_utc": "2024-03-01T12:00:00Z",
+            "title": "Future ticket must stay hidden",
+            "body": "Created after the cutoff.",
+        },
+    ]
+    CONTENT = "\n".join(json.dumps(row, ensure_ascii=False) for row in ROWS) + "\n"
+    SEARCH = {
+        "title": "Upload timeout with ERR_UPLOAD_500",
+        "body": "Uploads fail with ERR_UPLOAD_500 when payload exceeds 8 MB.",
+        "cutoff": "2024-02-01T09:00:00Z",
+        "top_k": 3,
+        "include_evidence": True,
+    }
+
+    def test_import_search_time_boundary_review_and_dataset_binding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            review_file = Path(tmp) / "reviews.sqlite3"
+            server, thread, base, events = _start_server(CORPUS_PATH, review_path=review_file)
+            try:
+                initial = json.loads(_request(base + api.DATASETS_PATH)[2])
+                initial_id = initial["current"]["dataset_id"]
+                self.assertEqual(initial_id, api.CANONICAL_SYNTHETIC_CORPUS_SHA256)
+                self.assertTrue(initial["initial"]["dataset_name"])
+                self.assertEqual(initial["saved"], [])
+                self.assertEqual({item["path"] for item in events}, {api.DATASETS_PATH})
+
+                status, _, body = _post_json(
+                    base + api.DATASET_PATH,
+                    {"filename": "team_upload.jsonl", "content": self.CONTENT},
+                )
+                self.assertEqual(status, 201, body)
+                imported = json.loads(body)["dataset"]
+                self.assertRegex(imported["dataset_id"], r"^[0-9a-f]{64}$")
+                self.assertEqual(imported["dataset_name"], "team_upload.jsonl")
+                self.assertEqual(imported["data_origin"], "custom_corpus")
+                self.assertEqual(imported["reports"], 4)
+                self.assertEqual(imported["time_min"], "2024-01-10T10:00:00Z")
+                self.assertEqual(imported["time_max"], "2024-03-01T12:00:00Z")
+                self.assertEqual(imported["review_binding"], "dataset_id")
+                self.assertNotIn("ERR_UPLOAD_500", body.decode("utf-8"))
+                self.assertNotIn(tmp, body.decode("utf-8"))
+
+                health = json.loads(_request(base + "/health")[2])
+                self.assertEqual(health["data_origin"], "custom_corpus")
+                self.assertFalse(health["synthetic"])
+                self.assertFalse(health["public_demo_eligible"])
+                self.assertEqual(health["dataset"], imported)
+                self.assertIs(health["local_reviews"], True)
+                ready = json.loads(_request(base + "/ready")[2])
+                self.assertEqual(ready["dataset"], imported)
+                self.assertIs(ready["local_reviews"], True)
+
+                search_status, _, search_body = _post_json(base + "/search", self.SEARCH)
+                self.assertEqual(search_status, 200, search_body)
+                search = json.loads(search_body)
+                self.assertEqual(search["status"], "ok")
+                self.assertEqual([item["id"] for item in search["results"]], ["101"])
+                evidence = search["results"][0]["evidence"]
+                self.assertEqual(evidence["title"], "Upload timeout with ERR_UPLOAD_500")
+                self.assertIn("Uploads fail with ERR_UPLOAD_500", evidence["snippet"])
+                self.assertEqual(evidence["created_utc"], "2024-01-10T10:00:00Z")
+                self.assertEqual(evidence["source"], "team_upload.jsonl")
+                self.assertNotIn("ERR_PROXY_114", search_body.decode("utf-8"))
+                self.assertRegex(search["review_id"], r"^[0-9a-f]{32}$")
+
+                review_id = search["review_id"]
+                payload = {
+                    "review_id": review_id,
+                    "decisions": [{"rank": 1, "verdict": "duplicate"}],
+                }
+                route = base + api.REVIEW_PATH
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    responses = list(pool.map(lambda _: _post_json(route, payload), range(2)))
+                self.assertEqual(sorted(item[0] for item in responses), [200, 201])
+                self.assertEqual(responses[0][2], responses[1][2])
+                saved = json.loads(responses[0][2])["review"]
+                self.assertEqual(saved["dataset_id"], imported["dataset_id"])
+                self.assertEqual(saved["corpus_sha256"], imported["dataset_id"])
+                self.assertEqual(saved["dataset_name"], "team_upload.jsonl")
+                self.assertEqual(saved["data_origin"], "custom_corpus")
+                self.assertEqual(saved["returned_candidates"], 1)
+                self.assertEqual(saved["decisions"], [{
+                    "rank": 1, "candidate_id": "101", "verdict": "duplicate",
+                }])
+                db_bytes = review_file.read_bytes()
+                self.assertNotIn(b"ERR_UPLOAD_500", db_bytes)
+                self.assertNotIn(b"Upload timeout", db_bytes)
+                self.assertNotIn(self.SEARCH["body"].encode("utf-8"), db_bytes)
+
+                history = json.loads(_request(route)[2])["reviews"]
+                self.assertEqual(len(history), 1)
+                self.assertEqual(history[0]["review_id"], review_id)
+                self.assertEqual(history[0]["dataset_id"], imported["dataset_id"])
+                self.assertEqual(
+                    history[0]["decisions"][0]["candidate_title"],
+                    "Upload timeout with ERR_UPLOAD_500",
+                )
+                self.assertEqual(
+                    history[0]["decisions"][0]["candidate_created_utc"],
+                    "2024-01-10T10:00:00Z",
+                )
+
+                # 换成初始合成数据集：不显示该自定义数据集的历史，旧复核编号失效。
+                switch = _post_json(
+                    base + api.DATASET_SELECT_PATH, {"dataset_id": initial_id}
+                )
+                self.assertEqual(switch[0], 200, switch[2])
+                self.assertEqual(json.loads(switch[2])["dataset"]["data_origin"], "synthetic_fixture")
+                self.assertEqual(json.loads(_request(route)[2]), {"reviews": []})
+                expired = _post_json(route, payload)
+                self.assertEqual(
+                    (expired[0], json.loads(expired[2])["error"]),
+                    (409, "review_expired"),
+                )
+
+                datasets = json.loads(_request(base + api.DATASETS_PATH)[2])
+                self.assertEqual(
+                    [item["dataset_id"] for item in datasets["saved"]],
+                    [imported["dataset_id"]],
+                )
+                reselect = _post_json(
+                    base + api.DATASET_SELECT_PATH, {"dataset_id": imported["dataset_id"]}
+                )
+                self.assertEqual(reselect[0], 200, reselect[2])
+                self.assertEqual(json.loads(reselect[2])["dataset"], imported)
+                history = json.loads(_request(route)[2])["reviews"]
+                self.assertEqual([item["review_id"] for item in history], [review_id])
+                # 切换/重载后相同判定仍是同一回执，不追加记录。
+                retry = _post_json(route, payload)
+                self.assertEqual(retry[0], 200)
+                self.assertEqual(json.loads(retry[2])["review"], saved)
+                conflict = _post_json(route, {
+                    "review_id": review_id,
+                    "decisions": [{"rank": 1, "verdict": "similar"}],
+                })
+                self.assertEqual(
+                    (conflict[0], json.loads(conflict[2])["error"]),
+                    (409, "review_conflict"),
+                )
+                self.assertEqual(
+                    len(json.loads(_request(route)[2])["reviews"]), 1
+                )
+
+                # 访问日志只包含固定路由模板，不记录工单正文、文件名或标题。
+                logged = json.dumps(events, ensure_ascii=True)
+                self.assertIn(api.DATASET_PATH, logged)
+                self.assertIn(api.DATASET_SELECT_PATH, logged)
+                self.assertIn(api.DATASETS_PATH, logged)
+                for secret in ("ERR_UPLOAD_500", "Upload timeout", "team_upload.jsonl", review_id):
+                    self.assertNotIn(secret, logged)
+                routes = {event["path"] for event in events}
+                self.assertTrue(
+                    routes <= {
+                        "/health", "/ready", "/search", api.REVIEW_PATH,
+                        api.DATASETS_PATH, api.DATASET_PATH, api.DATASET_SELECT_PATH,
+                    },
+                    routes,
+                )
+                self.assertEqual(_request(base + "/workbench-reviews.sqlite3")[0], 404)
+                self.assertEqual(_request(base + "/workbench/datasets")[0], 200)
+            finally:
+                _stop_server(server, thread)
+
+    def test_invalid_imports_reject_without_touching_active_dataset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            review_file = Path(tmp) / "reviews.sqlite3"
+            server, thread, base, _events = _start_server(CORPUS_PATH, review_path=review_file)
+            try:
+                before = json.loads(_request(base + "/health")[2])["dataset"]
+                invalid_cases = [
+                    ({"filename": "bad.xlsx", "content": "[]"}, "仅支持"),
+                    ({"filename": "bad.jsonl", "content": "{bad}\n"}, "JSON"),
+                    ({"filename": "bad.jsonl", "content": json.dumps({
+                        "id": "1", "created_utc": "2024-01-01T00:00:00", "title": "x", "body": "y"
+                    })}, "created_utc"),
+                    ({"filename": "bad.jsonl", "content": json.dumps({
+                        "id": "abc", "created_utc": "2024-01-01T00:00:00Z", "title": "x", "body": "y"
+                    })}, "id"),
+                    ({"filename": "bad.jsonl", "content": json.dumps({
+                        "id": "1", "created_utc": "2024-01-01T00:00:00Z", "title": "x"
+                    })}, "缺少"),
+                    ({"filename": "bad.jsonl", "content": json.dumps({
+                        "id": "1", "created_utc": "2024-01-01T00:00:00Z", "title": "x", "body": "y", "label": "dup"
+                    })}, "多出"),
+                    ({"filename": "bad.jsonl", "content": ""}, "没有可用"),
+                    ({"filename": "bad.jsonl", "content": "x" * (2 * 1024 * 1024 + 1)}, "2 MB"),
+                ]
+                for payload, needle in invalid_cases:
+                    status, _, body = _post_json(base + api.DATASET_PATH, payload)
+                    error = json.loads(body)
+                    self.assertEqual((status, error["error"]), (400, "invalid_dataset"), body)
+                    self.assertIn(needle, error["detail"])
+                    self.assertNotIn(tmp, error["detail"])
+                self.assertEqual(json.loads(_request(base + "/health")[2])["dataset"], before)
+                self.assertEqual(json.loads(_request(base + api.DATASETS_PATH)[2])["saved"], [])
+                self.assertFalse(review_file.exists())
+                # 来源/请求体类型与同源边界继续 fail closed。
+                wrong_type = _request(
+                    base + api.DATASET_PATH,
+                    method="POST",
+                    body=b"not-json",
+                    headers={"Content-Type": "text/plain"},
+                )
+                self.assertEqual(wrong_type[0], 415)
+                evil = _request(
+                    base + api.DATASET_PATH,
+                    method="POST",
+                    body=json.dumps({
+                        "filename": "team.jsonl", "content": self.CONTENT,
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Origin": "http://evil.example"},
+                )
+                self.assertEqual(evil[0], 404)
+                self.assertEqual(json.loads(_request(base + api.DATASETS_PATH)[2])["saved"], [])
+            finally:
+                _stop_server(server, thread)
+
+    def test_restart_keeps_receipt_and_same_review_id_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            datasets_dir = Path(tmp) / "datasets"
+            review_file = Path(tmp) / "reviews.sqlite3"
+            parsed = local_datasets.parse_dataset(self.CONTENT, "team_upload.jsonl")
+            tickets, meta = local_datasets.store_dataset(parsed, datasets_dir)
+            route_payload = None
+            saved = None
+            server, thread, base, _events = _start_server(
+                tickets, review_path=review_file, dataset_name=meta["dataset_name"],
+                local_datasets_dir=datasets_dir,
+            )
+            try:
+                search = json.loads(_post_json(base + "/search", self.SEARCH)[2])
+                route_payload = {
+                    "review_id": search["review_id"],
+                    "decisions": [{"rank": 1, "verdict": "duplicate"}],
+                }
+                status, _, body = _post_json(base + api.REVIEW_PATH, route_payload)
+                self.assertEqual(status, 201, body)
+                saved = json.loads(body)["review"]
+            finally:
+                _stop_server(server, thread)
+
+            # 模拟重启：重新从同一本机数据集文件启动，共用同一 SQLite。
+            server, thread, base, _events = _start_server(
+                tickets, review_path=review_file, dataset_name=meta["dataset_name"],
+                local_datasets_dir=datasets_dir,
+            )
+            try:
+                history = json.loads(_request(base + api.REVIEW_PATH)[2])["reviews"]
+                self.assertEqual(len(history), 1)
+                self.assertEqual(history[0]["review_id"], saved["review_id"])
+                self.assertEqual(history[0]["reviewed_at"], saved["reviewed_at"])
+                self.assertEqual(history[0]["decisions"][0]["candidate_title"], self.SEARCH["title"])
+                self.assertEqual(
+                    history[0]["decisions"][0]["candidate_created_utc"], "2024-01-10T10:00:00Z"
+                )
+                retry = _post_json(base + api.REVIEW_PATH, route_payload)
+                self.assertEqual(retry[0], 200)
+                self.assertEqual(json.loads(retry[2])["review"], saved)
+                conflict = _post_json(base + api.REVIEW_PATH, {
+                    "review_id": saved["review_id"],
+                    "decisions": [{"rank": 1, "verdict": "unknown"}],
+                })
+                self.assertEqual(
+                    (conflict[0], json.loads(conflict[2])["error"]),
+                    (409, "review_conflict"),
+                )
+                self.assertEqual(
+                    len(json.loads(_request(base + api.REVIEW_PATH)[2])["reviews"]), 1
+                )
+            finally:
+                _stop_server(server, thread)
+
+    def test_checked_in_example_dataset_supports_proxy_triage_flow(self):
+        example = config.PROJECT_ROOT / "examples" / "team_tickets.jsonl"
+        with tempfile.TemporaryDirectory() as tmp:
+            review_file = Path(tmp) / "reviews.sqlite3"
+            server, thread, base, _events = _start_server(
+                CORPUS_PATH, review_path=review_file
+            )
+            try:
+                status, _, body = _post_json(base + api.DATASET_PATH, {
+                    "filename": example.name,
+                    "content": example.read_text(encoding="utf-8"),
+                })
+                self.assertEqual(status, 201, body)
+                dataset = json.loads(body)["dataset"]
+                self.assertEqual(dataset["dataset_name"], "team_tickets.jsonl")
+                self.assertEqual(dataset["data_origin"], "custom_corpus")
+                self.assertEqual(dataset["reports"], 3)
+                self.assertEqual(dataset["time_min"], "2024-01-05T09:00:00Z")
+                self.assertEqual(dataset["time_max"], "2024-03-01T08:15:00Z")
+
+                proxy = {
+                    "title": "Proxy failure with ERR_PROXY_114",
+                    "body": (
+                        "After enabling the local proxy, every request fails with "
+                        "ERR_PROXY_114. Repro: 1) start dev server 2) open proxy "
+                        "settings 3) request /api/health."
+                    ),
+                    "cutoff": "2024-01-06T00:00:00Z",
+                    "top_k": 3,
+                    "include_evidence": True,
+                }
+                first = json.loads(_post_json(base + "/search", proxy)[2])
+                self.assertEqual(first["status"], "ok")
+                self.assertEqual([item["id"] for item in first["results"]], ["1001"])
+                evidence = first["results"][0]["evidence"]
+                self.assertEqual(evidence["title"], "Proxy failure with ERR_PROXY_114")
+                self.assertIn("ERR_PROXY_114", evidence["snippet"])
+                self.assertIn("Repro:", evidence["snippet"])
+                self.assertEqual(evidence["created_utc"], "2024-01-05T09:00:00Z")
+                self.assertEqual(evidence["source"], "team_tickets.jsonl")
+                self.assertEqual(first["cutoff_utc"], "2024-01-06T00:00:00Z")
+
+                # 同刻记录仍被严格排除，晚 1 秒才可见。
+                before = json.loads(_post_json(base + "/search", {
+                    "title": "Pinned tabs disappear after restart",
+                    "body": "Pinned tabs are lost when the browser restarts.",
+                    "cutoff": "2024-02-10T14:30:00Z",
+                    "top_k": 3,
+                    "include_evidence": True,
+                })[2])
+                self.assertNotIn("1002", [item["id"] for item in before["results"]])
+                after = json.loads(_post_json(base + "/search", {
+                    "title": "Pinned tabs disappear after restart",
+                    "body": "Pinned tabs are lost when the browser restarts.",
+                    "cutoff": "2024-02-10T14:30:01Z",
+                    "top_k": 3,
+                    "include_evidence": True,
+                })[2])
+                self.assertEqual(after["status"], "ok")
+                self.assertEqual(after["results"][0]["id"], "1002")
+                self.assertEqual(
+                    after["results"][0]["evidence"]["title"],
+                    "Pinned tabs disappear after restart",
+                )
+                self.assertNotIn("1003", [item["id"] for item in after["results"]])
+
+                payload = {
+                    "review_id": first["review_id"],
+                    "decisions": [{"rank": 1, "verdict": "duplicate"}],
+                }
+                saved_status, _, saved_body = _post_json(base + api.REVIEW_PATH, payload)
+                self.assertEqual(saved_status, 201, saved_body)
+                saved = json.loads(saved_body)["review"]
+                self.assertEqual(saved["dataset_id"], dataset["dataset_id"])
+                self.assertEqual(saved["dataset_name"], "team_tickets.jsonl")
+                retry = _post_json(base + api.REVIEW_PATH, payload)
+                self.assertEqual(retry[0], 200)
+                self.assertEqual(json.loads(retry[2])["review"], saved)
+                history = json.loads(_request(base + api.REVIEW_PATH)[2])["reviews"]
+                self.assertEqual(len(history), 1)
+                self.assertEqual(
+                    history[0]["decisions"][0]["candidate_title"],
+                    "Proxy failure with ERR_PROXY_114",
+                )
+                self.assertEqual(
+                    history[0]["decisions"][0]["candidate_created_utc"],
+                    "2024-01-05T09:00:00Z",
+                )
+            finally:
+                _stop_server(server, thread)
+
+    def test_cli_dataset_entry_and_invalid_file_feedback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            dataset_file = tmp_path / "team_upload.jsonl"
+            dataset_file.write_text(self.CONTENT, encoding="utf-8")
+            env = os.environ.copy()
+            env["LOCALAPPDATA"] = str(tmp_path / "appdata")
+            env["PYTHONUTF8"] = "1"
+            proc = subprocess.Popen(
+                [
+                    sys.executable, "-m", "issuelens", "workbench",
+                    "--dataset", str(dataset_file), "--local-reviews",
+                    "--host", "127.0.0.1", "--port", "0", "--no-access-log",
+                ],
+                cwd=str(config.PROJECT_ROOT),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            try:
+                line = proc.stdout.readline()
+                self.assertTrue(
+                    line, proc.stderr.read() if proc.poll() is not None else "no startup banner"
+                )
+                banner = json.loads(line)
+                self.assertEqual(banner["status"], "serving")
+                self.assertIs(banner["fixtures_only"], False)
+                self.assertIs(banner["synthetic"], False)
+                self.assertIs(banner["local_reviews"], True)
+                self.assertEqual(banner["data_origin"], "custom_corpus")
+                self.assertEqual(banner["dataset"]["dataset_name"], "team_upload.jsonl")
+                self.assertEqual(banner["dataset"]["reports"], 4)
+                self.assertIn("POST /workbench/dataset", banner["endpoints"])
+                self.assertIn("POST /workbench/dataset/select", banner["endpoints"])
+                self.assertIn("本机自有工单", banner["warning"])
+                base = f"http://{banner['host']}:{banner['port']}"
+                health = json.loads(_request(base + "/health")[2])
+                self.assertEqual(health["dataset"], banner["dataset"])
+                self.assertEqual(health["data_origin"], "custom_corpus")
+                search = json.loads(_post_json(base + "/search", self.SEARCH)[2])
+                self.assertEqual(search["status"], "ok")
+                self.assertEqual([item["id"] for item in search["results"]], ["101"])
+                saved_root = tmp_path / "appdata" / "IssueLens" / "datasets"
+                self.assertEqual(
+                    [item["dataset_name"] for item in local_datasets.list_datasets(saved_root)],
+                    ["team_upload.jsonl"],
+                )
+            finally:
+                proc.terminate()
+                try:
+                    proc.communicate(timeout=15)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.communicate(timeout=15)
+
+            bad_file = tmp_path / "bad.jsonl"
+            bad_file.write_text('{"id":"1","title":"missing fields"}\n', encoding="utf-8")
+            bad = subprocess.run(
+                [
+                    sys.executable, "-m", "issuelens", "workbench",
+                    "--dataset", str(bad_file), "--local-reviews", "--no-access-log",
+                ],
+                cwd=str(config.PROJECT_ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("字段不符", bad.stderr)
+            self.assertNotIn("Traceback", bad.stderr)
+            self.assertNotIn(str(tmp_path), bad.stderr)
+            conflict = subprocess.run(
+                [
+                    sys.executable, "-m", "issuelens", "workbench",
+                    "--dataset", str(dataset_file), "--fixtures-dir", str(CORPUS_PATH.parent),
+                    "--no-access-log",
+                ],
+                cwd=str(config.PROJECT_ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertNotEqual(conflict.returncode, 0)
+            self.assertIn("--fixtures-dir", conflict.stderr)
+
+
+class ProductOwnerProxyAcceptanceTest(unittest.TestCase):
+    SEARCH = {
+        "title": "Proxy failure with ERR_PROXY_114",
+        "body": (
+            "After enabling the local proxy, every request fails with ERR_PROXY_114. "
+            "Repro: 1) start dev server 2) open proxy settings 3) request /api/health."
+        ),
+        "cutoff": "2021-07-01T00:00:00Z",
+        "top_k": 3,
+        "include_evidence": True,
+    }
+
+    def test_proxy_triage_acceptance_round_trip(self):
+        rows = {
+            row["id"]: row
+            for row in (
+                json.loads(line)
+                for line in CORPUS_PATH.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            )
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            review_file = Path(tmp) / "reviews.sqlite3"
+            server, thread, base, events = _start_server(CORPUS_PATH, review_path=review_file)
+            saved = None
+            search = None
+            try:
+                health = json.loads(_request(base + "/health")[2])
+                dataset = health["dataset"]
+                self.assertEqual(dataset["dataset_id"], api.CANONICAL_SYNTHETIC_CORPUS_SHA256)
+                self.assertEqual(dataset["data_origin"], "synthetic_fixture")
+                self.assertEqual(dataset["reports"], 34)
+                self.assertEqual(dataset["time_min"], "2020-01-01T00:00:00Z")
+                self.assertEqual(dataset["time_max"], "2021-07-02T00:00:00Z")
+                self.assertIs(health["synthetic"], True)
+
+                status, _, body = _post_json(base + "/search", self.SEARCH)
+                self.assertEqual(status, 200, body)
+                search = json.loads(body)
+                self.assertEqual(search["status"], "ok")
+                self.assertEqual(search["cutoff_utc"], self.SEARCH["cutoff"])
+                ids = [item["id"] for item in search["results"]]
+                self.assertEqual(ids[0], "900104")
+                self.assertIn("900003", ids)
+                for item in search["results"]:
+                    self.assertLess(rows[item["id"]]["created_utc"], self.SEARCH["cutoff"])
+                    self.assertIsInstance(item["evidence"]["title"], str)
+                    self.assertIsInstance(item["evidence"]["snippet"], str)
+                    self.assertEqual(item["evidence"]["created_utc"], rows[item["id"]]["created_utc"])
+                    self.assertEqual(item["evidence"]["source"], "合成演示夹具")
+                    self.assertLess(item["evidence"]["created_utc"], self.SEARCH["cutoff"])
+                top = search["results"][0]
+                self.assertEqual(top["evidence"]["title"], "Proxy failure with ERR_PROXY_114")
+                self.assertIn("ERR_PROXY_114", top["evidence"]["snippet"])
+                self.assertIn("Requests fail with ERR_PROXY_114", top["evidence"]["snippet"])
+                self.assertEqual(rows["900104"]["created_utc"], "2021-03-01T00:00:00Z")
+                proxy_rule = next(item for item in search["results"] if item["id"] == "900003")
+                self.assertIn("ERR_PROXY_114", proxy_rule["evidence"]["snippet"])
+                self.assertGreaterEqual(
+                    rows["900003"]["created_utc"], dataset["time_min"]
+                )
+
+                # 时间边界：同一时刻的记录也不作为候选。
+                boundary = _post_json(
+                    base + "/search", {**self.SEARCH, "cutoff": "2021-03-01T00:00:00Z"}
+                )
+                self.assertEqual(boundary[0], 200)
+                boundary_data = json.loads(boundary[2])
+                boundary_ids = [item["id"] for item in boundary_data["results"]]
+                self.assertEqual(boundary_data["status"], "ok")
+                self.assertNotIn("900104", boundary_ids)
+                self.assertTrue(boundary_ids)
+                for ticket_id in boundary_ids:
+                    self.assertLess(rows[ticket_id]["created_utc"], "2021-03-01T00:00:00Z")
+
+                # 弱证据：只有低权重词项时标 low_confidence，不发出复核编号。
+                weak = _post_json(base + "/search", {
+                    "title": "the and of", "body": "", "cutoff": "2021-07-01T00:00:00Z",
+                    "top_k": 3, "include_evidence": True,
+                })
+                self.assertEqual(weak[0], 200)
+                weak_data = json.loads(weak[2])
+                self.assertEqual(weak_data["status"], "low_confidence")
+                self.assertTrue(weak_data["results"])
+                self.assertNotIn("review_id", weak_data)
+
+                # 空结果：截止时间早于任何历史工单。
+                empty = _post_json(base + "/search", {
+                    **self.SEARCH, "cutoff": "2020-01-01T00:00:00Z",
+                })
+                self.assertEqual(empty[0], 200)
+                empty_data = json.loads(empty[2])
+                self.assertEqual(empty_data["status"], "empty")
+                self.assertEqual(empty_data["empty_reason"], "no_candidates_before_cutoff")
+                self.assertEqual(empty_data["results"], [])
+                self.assertNotIn("review_id", empty_data)
+
+                # 人工判定 duplicate 并保存；重复保存与超时重试只留同一轮。
+                payload = {
+                    "review_id": search["review_id"],
+                    "decisions": [{"rank": 1, "verdict": "duplicate"}],
+                }
+                status, _, body = _post_json(base + api.REVIEW_PATH, payload)
+                self.assertEqual(status, 201, body)
+                saved = json.loads(body)["review"]
+                self.assertEqual(saved["review_id"], search["review_id"])
+                self.assertEqual(saved["dataset_id"], api.CANONICAL_SYNTHETIC_CORPUS_SHA256)
+                self.assertEqual(saved["dataset_name"], dataset["dataset_name"])
+                self.assertEqual(saved["data_origin"], "synthetic_fixture")
+                self.assertEqual(saved["cutoff_utc"], self.SEARCH["cutoff"])
+                self.assertEqual(saved["returned_candidates"], len(search["results"]))
+                self.assertEqual(saved["decisions"], [{
+                    "rank": 1, "candidate_id": "900104", "verdict": "duplicate",
+                }])
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    retries = list(pool.map(
+                        lambda _: _post_json(base + api.REVIEW_PATH, payload), range(3)
+                    ))
+                self.assertEqual([item[0] for item in retries], [200, 200, 200])
+                for _, _, retry_body in retries:
+                    self.assertEqual(json.loads(retry_body)["review"], saved)
+                history = json.loads(_request(base + api.REVIEW_PATH)[2])["reviews"]
+                self.assertEqual(len(history), 1)
+                self.assertEqual(history[0]["reviewed_at"], saved["reviewed_at"])
+                self.assertEqual(
+                    history[0]["decisions"][0]["candidate_title"],
+                    "Proxy failure with ERR_PROXY_114",
+                )
+                self.assertEqual(
+                    history[0]["decisions"][0]["candidate_created_utc"],
+                    "2021-03-01T00:00:00Z",
+                )
+                self.assertNotIn("Repro:", json.dumps(history))
+                self.assertNotIn(b"ERR_PROXY_114", review_file.read_bytes())
+                self.assertNotIn(b"Repro:", review_file.read_bytes())
+                logged = json.dumps(events, ensure_ascii=True)
+                self.assertNotIn("ERR_PROXY_114", logged)
+                self.assertNotIn("Repro:", logged)
+                self.assertNotIn(search["review_id"], logged)
+            finally:
+                _stop_server(server, thread)
+
+            # 重启后再次查看同一回执，重试仍不追加记录。
+            server, thread, base, _events = _start_server(
+                CORPUS_PATH, review_path=review_file
+            )
+            try:
+                history = json.loads(_request(base + api.REVIEW_PATH)[2])["reviews"]
+                self.assertEqual(len(history), 1)
+                self.assertEqual(history[0]["review_id"], saved["review_id"])
+                self.assertEqual(history[0]["reviewed_at"], saved["reviewed_at"])
+                self.assertEqual(history[0]["dataset_name"], saved["dataset_name"])
+                self.assertEqual(history[0]["decisions"][0]["verdict"], "duplicate")
+                self.assertEqual(
+                    history[0]["decisions"][0]["candidate_title"],
+                    "Proxy failure with ERR_PROXY_114",
+                )
+                retry = _post_json(base + api.REVIEW_PATH, {
+                    "review_id": saved["review_id"],
+                    "decisions": [{"rank": 1, "verdict": "duplicate"}],
+                })
+                self.assertEqual(retry[0], 200)
+                self.assertEqual(json.loads(retry[2])["review"], saved)
+                changed = _post_json(base + api.REVIEW_PATH, {
+                    "review_id": saved["review_id"],
+                    "decisions": [{"rank": 1, "verdict": "similar"}],
+                })
+                self.assertEqual(
+                    (changed[0], json.loads(changed[2])["error"]),
+                    (409, "review_conflict"),
+                )
+                self.assertEqual(
+                    len(json.loads(_request(base + api.REVIEW_PATH)[2])["reviews"]), 1
+                )
+                # 公开静态包仍只是固定合成回放，不含本机复核记录。
+                bundle = _request(base + "/data/demo_bundle.json")[2]
+                self.assertNotIn(b"review_id", bundle)
+                self.assertNotIn(b"workbench-reviews", bundle)
+            finally:
+                _stop_server(server, thread)
+
+
+class WorkbenchCliHelpTest(unittest.TestCase):
+    def test_workbench_and_search_help_expose_required_options(self) -> None:
+        for argv, expected in (
+            (["--help"], ("workbench", "search", "serve")),
+            (["workbench", "--help"], ("--local-reviews", "--dataset", "本地数据集导入")),
+            (["search", "--help"], ("--title", "--cutoff", "--include-evidence")),
+        ):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                with self.assertRaises(SystemExit) as raised:
+                    cli_main(argv)
+            self.assertEqual(raised.exception.code, 0, argv)
+            text = out.getvalue()
+            for needle in expected:
+                self.assertIn(needle, text, f"{argv} help lacks {needle}")
+            self.assertEqual(err.getvalue(), "", argv)
 
 
 if __name__ == "__main__":

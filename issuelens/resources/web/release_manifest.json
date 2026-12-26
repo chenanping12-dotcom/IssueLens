@@ -6,7 +6,7 @@
   "product_schema": "issuelens-product-result/v1",
   "bundle": {
     "path": "data/demo_bundle.json",
-    "sha256": "821a9bac85f36ba5b32610451696eb26cc01e2b765cb36154a7e031da661d440",
+    "sha256": "9bebf5de4b6868db7d4a02150f4b7ea46bfa23a7544181a3c77bef652ddecacd",
     "schema": "issuelens-demo-bundle/v1",
     "synthetic": true,
     "data_origin": "synthetic_fixture",
@@ -22,20 +22,20 @@
   "files": [
     {
       "path": "index.html",
-      "sha256": "b6a3c5098ee323d29513469b9121b88659aaf688cbdaa84033aaac24633be6e4",
-      "bytes": 26805,
+      "sha256": "150d3b639c3252b37fe729ba3658770189b6b3482658f95488e423bde5582547",
+      "bytes": 12453,
       "kind": "ui_asset"
     },
     {
       "path": "styles.css",
-      "sha256": "0237cbed32f6228c88229a9d447d1eace27e8e5cd247ad9678e821d262ff9a41",
-      "bytes": 28792,
+      "sha256": "d5ad8fe2b7d4388de5090331f292ad953bfe9e0c14f1de7639322888ed108ccb",
+      "bytes": 23184,
       "kind": "ui_asset"
     },
     {
       "path": "app.js",
-      "sha256": "e706e40f718b096a7a86af48bce0ad3a252b08e1b834fe2b5f84e29581717693",
-      "bytes": 42316,
+      "sha256": "189aca72269a81468274d10878e59865c86438c91b03014495d0509071d70ff2",
+      "bytes": 68533,
       "kind": "ui_asset"
     },
     {
@@ -46,8 +46,8 @@
     },
     {
       "path": "lib/contract.js",
-      "sha256": "e130ce9e672683e0b80be37e9c75174073fbd78a0e7296b37e967e25f9e89182",
-      "bytes": 17370,
+      "sha256": "6bbf36a391091b51e786ade7eeefbdf5ad7da2ea7c51d1bfbd1501a5cc15428c",
+      "bytes": 18106,
       "kind": "ui_asset"
     },
     {
@@ -58,14 +58,14 @@
     },
     {
       "path": "lib/live-source.js",
-      "sha256": "2ba4e520defee87d7a8c2f834cee693345e8ad21ecc6abff215b9f878e3a8787",
-      "bytes": 5710,
+      "sha256": "c05281f65d00cd9ddcdb551d95ddc76dd4f0d689b7ca5b5c879a5746d92021e9",
+      "bytes": 7829,
       "kind": "ui_asset"
     },
     {
       "path": "data/demo_bundle.json",
-      "sha256": "821a9bac85f36ba5b32610451696eb26cc01e2b765cb36154a7e031da661d440",
-      "bytes": 10123,
+      "sha256": "9bebf5de4b6868db7d4a02150f4b7ea46bfa23a7544181a3c77bef652ddecacd",
+      "bytes": 10948,
       "kind": "synthetic_demo_bundle"
     }
   ]

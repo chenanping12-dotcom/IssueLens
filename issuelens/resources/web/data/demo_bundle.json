@@ -21,8 +21,8 @@
   "cases": [
     {
       "id": "error-code-match",
-      "label": "错误码匹配",
-      "description": "标题或描述中的错误码在历史工单里再次出现，可直接逐字核对。",
+      "label": "错误码",
+      "description": "新旧工单出现相同错误码，可直接核对。",
       "read_only": true,
       "request": {
         "title": "Proxy failure with ERR_PROXY_114",
@@ -49,7 +49,9 @@
             "score": 0.032787,
             "evidence": {
               "title": "Proxy rule R-114 blocks local traffic",
-              "snippet": "Policy rule R-114 sends localhost requests to the proxy and fails with error ERR_PROXY_114."
+              "snippet": "Policy rule R-114 sends localhost requests to the proxy and fails with error ERR_PROXY_114.",
+              "created_utc": "2020-03-01T00:00:00Z",
+              "source": "合成演示夹具"
             }
           },
           {
@@ -58,7 +60,9 @@
             "score": 0.032258,
             "evidence": {
               "title": "Proxy settings ignored for localhost",
-              "snippet": "Requests to localhost bypass the proxy when rule R-999 is disabled."
+              "snippet": "Requests to localhost bypass the proxy when rule R-999 is disabled.",
+              "created_utc": "2021-01-15T00:00:00Z",
+              "source": "合成演示夹具"
             }
           },
           {
@@ -67,7 +71,9 @@
             "score": 0.031498,
             "evidence": {
               "title": "Policy rule R-1140 misses subdomains",
-              "snippet": "Rule R-1140 does not match subdomain requests and ignores the localhost bypass."
+              "snippet": "Rule R-1140 does not match subdomain requests and ignores the localhost bypass.",
+              "created_utc": "2020-07-01T00:00:00Z",
+              "source": "合成演示夹具"
             }
           }
         ]
@@ -76,7 +82,7 @@
     {
       "id": "paraphrase",
       "label": "同义改写",
-      "description": "换一种说法描述同一现象，仍能在历史工单中找到措辞不同的相似记录。",
+      "description": "换一种说法描述同一现象。",
       "read_only": true,
       "request": {
         "title": "Bookmarks pinned favorites gone after reopening browser",
@@ -103,7 +109,9 @@
             "score": 0.032787,
             "evidence": {
               "title": "Pinned tabs vanish after restart",
-              "snippet": "All pinned tabs are lost when the browser is restarted. Session restore ignores pinned tabs."
+              "snippet": "All pinned tabs are lost when the browser is restarted. Session restore ignores pinned tabs.",
+              "created_utc": "2020-02-01T00:00:00Z",
+              "source": "合成演示夹具"
             }
           },
           {
@@ -112,7 +120,9 @@
             "score": 0.032258,
             "evidence": {
               "title": "Tabs disappear when closing window",
-              "snippet": "Pinned tab groups disappear after closing the window and reopening the browser."
+              "snippet": "Pinned tab groups disappear after closing the window and reopening the browser.",
+              "created_utc": "2020-09-01T00:00:00Z",
+              "source": "合成演示夹具"
             }
           },
           {
@@ -121,7 +131,9 @@
             "score": 0.031746,
             "evidence": {
               "title": "Login session lost after update",
-              "snippet": "Users are signed out when the browser restarts after an update. Session cookies are not restored."
+              "snippet": "Users are signed out when the browser restarts after an update. Session cookies are not restored.",
+              "created_utc": "2020-06-01T00:00:00Z",
+              "source": "合成演示夹具"
             }
           }
         ]
@@ -129,8 +141,8 @@
     },
     {
       "id": "time-cutoff",
-      "label": "时间截止（排除自身、同刻与未来）",
-      "description": "同一时刻、稍后提交或与查询文本相同的工单都不会出现在结果里。",
+      "label": "时间截止",
+      "description": "只比较参考时间之前的历史工单。",
       "read_only": true,
       "request": {
         "title": "Pinned tabs lost after restart",
@@ -157,7 +169,9 @@
             "score": 0.032787,
             "evidence": {
               "title": "Pinned tabs vanish after restart",
-              "snippet": "All pinned tabs are lost when the browser is restarted. Session restore ignores pinned tabs."
+              "snippet": "All pinned tabs are lost when the browser is restarted. Session restore ignores pinned tabs.",
+              "created_utc": "2020-02-01T00:00:00Z",
+              "source": "合成演示夹具"
             }
           },
           {
@@ -166,7 +180,9 @@
             "score": 0.032258,
             "evidence": {
               "title": "Pinned tabs vanish and audio stops after tab switch",
-              "snippet": "Pinned tabs are lost after restart. Audio playback also stops after switching tabs and freezes."
+              "snippet": "Pinned tabs are lost after restart. Audio playback also stops after switching tabs and freezes.",
+              "created_utc": "2021-04-01T00:00:00Z",
+              "source": "合成演示夹具"
             }
           },
           {
@@ -175,7 +191,9 @@
             "score": 0.031746,
             "evidence": {
               "title": "Bookmarks pinned favorites gone after reopening browser",
-              "snippet": "The pinned tab bar is empty and favorites vanish after restart; session restore no longer keeps them."
+              "snippet": "The pinned tab bar is empty and favorites vanish after restart; session restore no longer keeps them.",
+              "created_utc": "2021-02-01T00:00:00Z",
+              "source": "合成演示夹具"
             }
           }
         ]
@@ -183,8 +201,8 @@
     },
     {
       "id": "low-confidence",
-      "label": "低置信",
-      "description": "查询只包含常见虚词、没有明确匹配线索时，提示证据不足并保持未知判定。",
+      "label": "线索不足",
+      "description": "输入信息较少时，结果只供参考。",
       "read_only": true,
       "request": {
         "title": "the and of",
@@ -211,7 +229,9 @@
             "score": 0.016393,
             "evidence": {
               "title": "Tabs disappear when closing window",
-              "snippet": "Pinned tab groups disappear after closing the window and reopening the browser."
+              "snippet": "Pinned tab groups disappear after closing the window and reopening the browser.",
+              "created_utc": "2020-09-01T00:00:00Z",
+              "source": "合成演示夹具"
             }
           },
           {
@@ -220,7 +240,9 @@
             "score": 0.016129,
             "evidence": {
               "title": "Password change logs out account",
-              "snippet": "After a password change the account is signed out and login fails until restart."
+              "snippet": "After a password change the account is signed out and login fails until restart.",
+              "created_utc": "2021-01-20T00:00:00Z",
+              "source": "合成演示夹具"
             }
           },
           {
@@ -229,20 +251,22 @@
             "score": 0.015873,
             "evidence": {
               "title": "Policy rule R-1140 misses subdomains",
-              "snippet": "Rule R-1140 does not match subdomain requests and ignores the localhost bypass."
+              "snippet": "Rule R-1140 does not match subdomain requests and ignores the localhost bypass.",
+              "created_utc": "2020-07-01T00:00:00Z",
+              "source": "合成演示夹具"
             }
           }
         ]
       },
       "display_request": {
-        "title": "演示工单：信息不足的模糊描述",
-        "body": "这条合成演示输入只包含常见虚词，没有具体现象或可核对线索，用于展示证据不足时的未知判定。"
+        "title": "Application will not start",
+        "body": "It stopped opening after last update; no message is shown."
       }
     },
     {
       "id": "no-history",
-      "label": "无历史结果",
-      "description": "参考时间早于所有历史工单时没有可比较对象，只能给出未知结论。",
+      "label": "无历史记录",
+      "description": "参考时间之前没有可比较的历史工单。",
       "read_only": true,
       "request": {
         "title": "No history yet",

@@ -55,6 +55,9 @@ export const ERROR_COPY = Object.freeze({
   static_integrity: "固定示例数据完整性校验失败，未展示任何示例或结果。",
   static_unavailable: "无法加载固定示例数据，请稍后重试。",
   invalid_input: "请填写标题，并检查标题与描述长度。",
+  invalid_dataset: "本地工单数据集不符合要求，请按示例修正后重试。",
+  dataset_unavailable: "本机数据集存储暂不可用，请检查应用数据目录后重试。",
+  dataset_not_found: "未找到该本地数据集，请重新选择或导入。",
 });
 
 export class ContractError extends Error {
@@ -210,6 +213,8 @@ export function buildClues(queryText, candidateText) {
   };
 }
 
+const CANDIDATE_CREATED_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+
 function validateRawResponse(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new ContractError("bad_response", "响应不是 JSON 对象");
@@ -231,26 +236,58 @@ function validateRawResponse(raw) {
     if (!item || typeof item !== "object" || Array.isArray(item)) {
       throw new ContractError("bad_response", "结果项格式非法");
     }
+    const ticketId = typeof item.id === "string" ? item.id.trim() : "";
+    if (!ticketId || ticketId.length > 64 || /[\u0000-\u001f\u007f]/.test(ticketId)) {
+      throw new ContractError("bad_response", "结果项缺少可识别的工单编号");
+    }
     const evidence = item.evidence;
     if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)
       || typeof evidence.title !== "string" || typeof evidence.snippet !== "string") {
       throw new ContractError("bad_response", "结果项缺少可展示的标题或描述");
     }
+    const createdUtc = typeof evidence.created_utc === "string" ? evidence.created_utc.trim() : "";
+    if (!CANDIDATE_CREATED_RE.test(createdUtc) || !Number.isFinite(Date.parse(createdUtc))) {
+      throw new ContractError("bad_response", "结果项缺少可核对的候选创建时间");
+    }
+    const source = typeof evidence.source === "string" ? evidence.source.trim() : "";
+    if (!source || source.length > 160 || /[\u0000-\u001f\u007f]/.test(source)) {
+      throw new ContractError("bad_response", "结果项缺少可核对的来源");
+    }
   }
   return status;
+}
+
+// 候选核对字段来自原始结果，但只保留业务编号、来源与创建时间；
+// 内部 rank/score/哈希/候选规模仍不得进入产品结果。
+function buildMatch(item, index, queryText) {
+  const candidateText = `${item.evidence.title}\n${item.evidence.snippet}`;
+  const clueResult = buildClues(queryText, candidateText);
+  return {
+    key: `match-${index + 1}`,
+    position: index + 1,
+    ticketId: item.id.trim(),
+    source: item.evidence.source.trim(),
+    createdUtc: item.evidence.created_utc.trim(),
+    title: item.evidence.title,
+    description: item.evidence.snippet,
+    clues: clueResult.clues,
+    evidence: clueResult.sufficient ? "sufficient" : "insufficient",
+    judgment: clueResult.sufficient ? clueResult.judgment : "unknown",
+    explanation: clueResult.explanation,
+  };
 }
 
 function buildEmptyCopy(emptyReason) {
   if (emptyReason === "no_candidates_before_cutoff") {
     return {
       headline: "参考时间之前没有历史工单",
-      message: "所选参考时间早于全部历史工单，没有可比较的对象，当前无法判断是否重复。",
+      message: "所选参考时间早于全部历史工单，没有可比较的对象，当前无法判断是否重复；可调整参考时间后重试。",
     };
   }
   if (emptyReason === "no_matching_terms") {
     return {
-      headline: "历史工单中没有找到可核对的匹配内容",
-      message: "有历史工单，但没有与当前标题/描述可核对的具体词或标识（常见泛词重合不算有效线索），当前无法判断是否重复。",
+      headline: "没有找到匹配的历史工单",
+      message: "历史工单中没有与当前标题或描述匹配的内容，当前无法判断是否重复；可补充更具体的词或标识后重试。",
     };
   }
   return {
@@ -314,7 +351,8 @@ function buildNextSteps({ mode, status, emptyReason, errorCode, hasMatches }) {
   ];
 }
 
-// 原始 /search 响应 -> 产品结果契约。绝不复制 id/score/哈希/候选规模到输出。
+// 原始 /search 响应 -> 产品结果契约。只复制可核对的业务编号、来源与创建时间；
+// 原分数、内部序号/哈希与候选规模等诊断键仍停留在 transport 层。
 export function adaptSearchResponse(raw, options = {}) {
   const mode = options.mode === "live" ? "live" : "static";
   const query = normalizeQuery(options.query);
@@ -322,28 +360,20 @@ export function adaptSearchResponse(raw, options = {}) {
   const queryText = `${query.title}\n${query.description}`.trim();
 
   if (status === "low_confidence") {
-    const matches = raw.results.map((item, index) => {
-      const candidateText = `${item.evidence.title}\n${item.evidence.snippet}`;
-      const clueResult = buildClues(queryText, candidateText);
-      return {
-        key: `match-${index + 1}`,
-        position: index + 1,
-        title: item.evidence.title,
-        description: item.evidence.snippet,
-        clues: clueResult.clues,
-        evidence: "insufficient",
-        judgment: "unknown",
-        explanation: "整体检索信号较弱（例如查询只含常见泛词或信息不足），证据不足，不能据此判定；请人工核对或补充更具体描述。",
-      };
-    });
+    const matches = raw.results.map((item, index) => ({
+      ...buildMatch(item, index, queryText),
+      evidence: "insufficient",
+      judgment: "unknown",
+      explanation: "匹配线索较少，不能据此判定；请人工核对或补充更具体的描述。",
+    }));
     return {
       schema: PRODUCT_SCHEMA,
       mode,
       status,
       evidence: "insufficient",
       judgment: "unknown",
-      headline: "检索信号较弱，证据不足",
-      message: "系统找到了一些历史工单，但匹配信号较弱（例如查询只包含常见泛词或信息不足），不能据此判定为重复、相似或无关。请人工核对，或补充更具体的标题与现象描述后重试。",
+      headline: "匹配线索较少",
+      message: "找到的候选与输入匹配较弱，不能据此判定；请人工核对，或补充更具体的标题和描述后重试。",
       query,
       matches,
       empty: null,
@@ -371,35 +401,18 @@ export function adaptSearchResponse(raw, options = {}) {
     };
   }
 
-  const matches = raw.results.map((item, index) => {
-    const candidateText = `${item.evidence.title}\n${item.evidence.snippet}`;
-    const clueResult = buildClues(queryText, candidateText);
-    return {
-      key: `match-${index + 1}`,
-      position: index + 1,
-      title: item.evidence.title,
-      description: item.evidence.snippet,
-      clues: clueResult.clues,
-      evidence: clueResult.sufficient ? "sufficient" : "insufficient",
-      judgment: clueResult.sufficient ? clueResult.judgment : "unknown",
-      explanation: clueResult.explanation,
-    };
-  });
+  const matches = raw.results.map((item, index) => buildMatch(item, index, queryText));
   const hasSufficient = matches.some((match) => match.evidence === "sufficient");
   const hasDuplicate = matches.some((match) => match.judgment === "duplicate");
   const hasSimilar = matches.some((match) => match.judgment === "similar");
   let judgment = "unknown";
-  let headline = "找到历史工单，但证据不足";
-  let message = "当前结果缺少可由标题/描述核对的明确线索，不能据此判定；请人工核对或补充描述。";
   if (hasDuplicate) {
     judgment = "duplicate";
-    headline = "可能重复：找到可由可见内容核对的历史工单";
-    message = "请人工核对下方候选的标题、描述与匹配线索，再确认重复、相似或无关。";
   } else if (hasSimilar) {
     judgment = "similar";
-    headline = "找到相似的历史工单";
-    message = "匹配线索有限，请人工确认是重复、相似还是无关。";
   }
+  const headline = "找到历史候选";
+  const message = "请核对候选的标题、描述与匹配线索，再人工决定是否关联。";
   return {
     schema: PRODUCT_SCHEMA,
     mode,

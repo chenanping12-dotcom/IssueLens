@@ -286,10 +286,20 @@ def main(argv=None):
     workbench.add_argument("--host", default="127.0.0.1")
     workbench.add_argument("--port", type=int, default=8765)
     workbench.add_argument(
+        "--local-reviews", action="store_true",
+        help="启用本机复核历史与本地数据集导入（仅回环；SQLite 与导入数据集保存在本机应用数据目录）",
+    )
+    workbench.add_argument(
         "--fixtures-dir",
         type=Path,
         default=None,
         help="合成夹具目录（含 corpus.jsonl）；默认当前目录 benchmarks/ 或 wheel 内置夹具",
+    )
+    workbench.add_argument(
+        "--dataset",
+        type=Path,
+        default=None,
+        help="本机自有历史工单文件（.jsonl/.json/.csv，字段 id/created_utc/title/body）；不可与 --fixtures-dir 同用，不进入公开静态包",
     )
     workbench.add_argument(
         "--retriever",
@@ -604,7 +614,9 @@ def main(argv=None):
                 )
         elif args.action == "workbench":
             from .api import create_server
+            from . import local_datasets
             from .workbench import default_fixture_corpus
+            from .workbench_reviews import default_path as review_path
 
             def _access_log(event: dict) -> None:
                 print(json.dumps(event, ensure_ascii=True, separators=(",", ":")), file=sys.stderr, flush=True)
@@ -612,29 +624,73 @@ def main(argv=None):
             previous_handlers = _install_sigterm_handler()
             server = None
             try:
-                fixtures = config.resolve_fixtures_dir(args.fixtures_dir)
-                config.reject_private_path(fixtures)
-                corpus_path = default_fixture_corpus()
-                if args.fixtures_dir is not None:
-                    corpus_path = fixtures / "corpus.jsonl"
-                    config.reject_private_path(corpus_path)
-                    if not corpus_path.is_file():
-                        raise ValueError("未找到合成夹具语料（--fixtures-dir 应包含 corpus.jsonl）")
+                if args.dataset is not None and args.fixtures_dir is not None:
+                    raise ValueError("--dataset 与 --fixtures-dir 不能同时使用")
+                dataset_name = None
+                review_file = review_path() if args.local_reviews else None
+                if args.dataset is not None:
+                    parsed = local_datasets.parse_dataset_file(args.dataset)
+                    datasets_root = (
+                        review_file.parent / "datasets"
+                        if review_file is not None
+                        else local_datasets.default_dir()
+                    )
+                    corpus_path, meta = local_datasets.store_dataset(parsed, datasets_root)
+                    dataset_name = meta["dataset_name"]
+                else:
+                    fixtures = config.resolve_fixtures_dir(args.fixtures_dir)
+                    config.reject_private_path(fixtures)
+                    corpus_path = default_fixture_corpus()
+                    if args.fixtures_dir is not None:
+                        corpus_path = fixtures / "corpus.jsonl"
+                        config.reject_private_path(corpus_path)
+                        if not corpus_path.is_file():
+                            raise ValueError("未找到合成夹具语料（--fixtures-dir 应包含 corpus.jsonl）")
                 server = create_server(
                     corpus_path=corpus_path,
                     host=args.host,
                     port=args.port,
                     retriever=args.retriever,
                     access_log=None if args.no_access_log else _access_log,
+                    review_path=review_file,
+                    dataset_name=dataset_name,
                 )
                 host, port = server.server_address[:2]
                 source_meta = server.query_service.source_metadata()
                 synthetic = source_meta["synthetic"]
+                if synthetic:
+                    warning = "仅挂载 canonical 合成夹具的本机工作台；无鉴权、无 TLS；请只绑定回环地址"
+                elif args.local_reviews:
+                    warning = (
+                        "挂载本机自有工单数据集（非公开演示）；复核与当前数据集绑定并保存在本机 SQLite；"
+                        "无鉴权、无 TLS；请只绑定回环地址"
+                    )
+                else:
+                    warning = (
+                        "挂载非 canonical 自定义语料的本机工作台（非公开演示）；无鉴权、无 TLS；"
+                        "请只绑定回环地址；复核仅页内、不保存、不导出"
+                    )
+                endpoints = [
+                    "GET /",
+                    "GET /<static assets>",
+                    "GET /health",
+                    "GET /ready",
+                    "POST /search",
+                ]
+                if args.local_reviews:
+                    endpoints += [
+                        "GET /workbench/reviews",
+                        "POST /workbench/reviews",
+                        "GET /workbench/datasets",
+                        "POST /workbench/dataset",
+                        "POST /workbench/dataset/select",
+                    ]
                 print(json.dumps({
                     "status": "serving",
                     "service": "issuelens-query",
                     "mode": "workbench",
                     "fixtures_only": synthetic,
+                    "local_reviews": args.local_reviews,
                     **source_meta,
                     "host": host,
                     "port": port,
@@ -643,18 +699,9 @@ def main(argv=None):
                     "retrieval_version": server.query_service.retrieval_version,
                     "retrieval_sha256": server.query_service.retrieval_sha256,
                     "retrieval_config": server.query_service.retrieval_metadata(),
-                    "endpoints": [
-                        "GET /",
-                        "GET /<static assets>",
-                        "GET /health",
-                        "GET /ready",
-                        "POST /search",
-                    ],
-                    "warning": (
-                        "仅挂载 canonical 合成夹具的本机工作台；无鉴权、无 TLS；请只绑定回环地址；复核仅页内、不保存、不导出"
-                        if synthetic
-                        else "挂载非 canonical 自定义语料的本机工作台（非公开演示）；无鉴权、无 TLS；请只绑定回环地址；复核仅页内、不保存、不导出"
-                    ),
+                    "dataset": server.query_service.dataset_info(),
+                    "endpoints": endpoints,
+                    "warning": warning,
                 }, ensure_ascii=True), flush=True)
                 server.serve_forever()
             except (_TerminationRequested, KeyboardInterrupt):

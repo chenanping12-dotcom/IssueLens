@@ -19,8 +19,14 @@ Linux CI 真实 Docker 构建/运行门禁（workflow、资源限制、日志脱
 [错误分析与运维证据](docs/error-analysis.md) 记录统一低置信阈值（`0.02`）、离线
 `error-analysis` 分层结果、刷新后的 API 运维基准元数据与路径防护合并说明；
 [第一阶段用户工作台](docs/user-workbench.md) 记录零依赖静态合成回放（GitHub Pages）
-与同源 live `POST /search` 双模式、产品结果契约、5 个固定场景、页内匿名复核、live
-来源分级与 fail-closed、canonical 合成夹具哈希门禁和静态发布清单边界。当前默认检索器是 `qtf_char_tb_rrf_eq`（BM25F + 标题/正文字符 n-gram
+与同源 live `POST /search` 双模式、产品结果契约、5 个固定场景、本机可选的 SQLite 复核历史、live
+来源分级与 fail-closed、canonical 合成夹具哈希门禁和静态发布清单边界；查重页改版的
+可复查运行、真实浏览器截图与验证记录见[改版验证报告](docs/workbench-redesign-report.md)；
+小团队自有工单数据集导入、复核绑定与重启验证见
+[本机自有工单数据集验证报告](docs/local-dataset-workbench-report.md)；
+候选核对字段、无效截止时间指引与首屏/保存状态回归见
+[候选核对与表单指引验证报告](docs/candidate-verification-report.md)。
+当前默认检索器是 `qtf_char_tb_rrf_eq`（BM25F + 标题/正文字符 n-gram
 TF-IDF 等权 RRF），可用 `--retriever bm25` 回退到 Stage 1 BM25；尚未训练排序或向量模型。
 默认检索器身份与已受历史污染的 holdout 隔离状态均未改变；历史冻结 validation 实验记录
 使用旧 `protocol_sha256`（与当前冻结协议 hash 不匹配，且根目录
@@ -54,6 +60,10 @@ py -m issuelens query 1608435 --top-k 5 # 对处理后的语料执行一次时�
 py -m issuelens search --title "Pinned tabs lost after restart" --cutoff 2024-01-01T00:00:00Z --top-k 5 --include-evidence
 py -m issuelens serve --host 127.0.0.1 --port 8765   # 本地只读回放 + 新工单 triage 检索 API
 py -m issuelens workbench --host 127.0.0.1 --port 8765  # 第一阶段用户工作台（默认只挂合成夹具，打开 http://127.0.0.1:8765/）
+py -m issuelens workbench --host 127.0.0.1 --port 8765 --local-reviews  # 本机工作台可保存复核
+py -m issuelens workbench --host 127.0.0.1 --port 8765 --local-reviews --dataset examples/team_tickets.jsonl  # 导入并检索自己的小团队工单
+py -m issuelens workbench --host 127.0.0.1 --port 8765 --dataset examples/team_tickets.jsonl  # 仅加载数据集，不保存复核
+py scripts/capture_workbench_screenshots.py   # 重新生成 docs/screenshots/ 真实浏览器截图
 py -m scripts.build_demo_site          # 用当前 RetrievalService 重新生成合成回放 bundle 与静态发布清单
 py -m scripts.build_demo_site --check  # 校验已提交 bundle 与 live 检索逐字段一致
 py -m scripts.build_demo_site --output-dir dist/pages  # 生成仅含白名单合成资源的 Pages 产物
@@ -107,9 +117,17 @@ py -m scripts.verify_stage1            # 重建后，按默认策略逐个复核
   `POST /search` 不返回 `total_reports`，访问日志只记录固定路由模板，超微秒进度的
   `cutoff`、重复 JSON 键与未知查询参数均返回 400。请求示例与限制见
   [triage API 与本地部署](docs/triage-api.md)。
-- `workbench` 默认绑定 `127.0.0.1:8765`，是第一阶段用户工作台：普通界面只显示标题/
-  描述、相似工单与可由可见文本核对的简短线索、证据充分/不足、重复/相似/无关/未知
-  判定和下一步；工程机制与聚合评测放在默认折叠的 About。默认挂载 canonical 合成夹具，
+- `workbench` 默认绑定 `127.0.0.1:8765`，是第一阶段用户查重工作台：首屏一句“输入工单
+  标题和描述，查找可能重复或相似的历史工单。”，用户页面只显示候选标题/描述、业务工单
+  编号/来源/创建时间及其与参考截止时间的核对、可核对的匹配线索、复核选项与下一步；
+  内部判定/证据字段保留在产品契约中但不作为标签展示，原始分数/哈希/内部诊断键与固定
+  场景内部查询编号不渲染；页面不包含面试/技术说明/评测视图、About、架构图或教程式叙事。
+  主操作紧接描述字段，桌面与 320/390px 手机窄屏首屏可达“查找相似工单”；无效截止时间
+  在字段旁 inline 提示、展开时间范围并聚焦实际字段，保存成功后按钮/摘要/确认统一指向
+  可操作的“复核历史”，同一回执同时进入读屏播报区，打开历史后首条详情自动滚动到视口
+  内。本机 live 提供浏览器内
+  本地文本导入（`.txt`/`.md`/`.text`，第一行标题、其余描述，最大 16 KB，不上传、不自动
+  检索）并明确说明当前仅支持英文检索、暂不支持中文分词。默认挂载 canonical 合成夹具，
   不读取 `data/processed`、`data/private`、qrels 或真实报告；live UI 按 `/health` 与
   `/ready` 的来源分级显示标识，自定义语料/本地真实数据/未知来源不显示合成标识；
   同源 live 调用 `POST /search`，失败时（未就绪/中断/超时/400/413 等）明确报错且绝不
@@ -118,15 +136,32 @@ py -m scripts.verify_stage1            # 重建后，按默认策略逐个复核
   静态回放由 `scripts.build_demo_site` 用真实 `RetrievalService` 生成
   `data/demo_bundle.json` + `release_manifest.json` 并由浏览器校验 SHA-256；构建与
   浏览器都只接受字节哈希等于 canonical 合成夹具 SHA-256 的数据，自定义/真实语料
-  即使重算清单哈希也会被拒绝；5 个固定场景（错误码、同义改写、时间截止、低置信
-  中性演示文案、无历史）见[第一阶段用户工作台](docs/user-workbench.md)。重新检索会
+  即使重算清单哈希也会被拒绝；5 个固定场景（错误码、同义改写、时间截止、线索不足、
+  无历史记录）见[第一阶段用户工作台](docs/user-workbench.md)。重新检索会
   立即清理旧候选/复核并显示加载状态，live 首次焦点位于标题输入框，复核默认不选且仅对
   `ok` 候选启用，复核确认由当前状态推导、改判/清空/切换示例会原子重置；empty/
-  low-confidence 保持未知且不显示重复 CTA，低置信普通界面只显示中性演示文案而不显示
-  原 stopword 查询或内部 ID/词表；静态完整性失败会持久显示全局错误并隐藏不可信示例；
-  当前无账号/云端存储/上传/导出能力。GitHub Pages 由
-  `.github/workflows/pages.yml` 仅发布白名单合成资源到 `dist/pages`；页内复核匿名、
-  不保存、不导出。GitHub Pages 不提供自定义响应 CSP 头，因此 Pages 站点不提供
+  low-confidence 不自动判定且不显示重复 CTA，低置信普通界面只显示中性演示文案与候选
+  线索，不显示原 stopword 查询或内部 ID/词表；静态完整性失败会持久显示全局错误并隐藏
+  不可信示例。显式启用 `--local-reviews` 后，顶部出现按需打开的“复核历史”入口，可保存
+  当前数据集的判定并在刷新或重启后查看同一回执，候选标题与创建时间由
+  `GET /workbench/reviews` 读取时按当前语料解析而不写入 SQLite。
+- 小团队自有工单路线：启用本机复核后，工作台显示“当前数据集”卡片与“导入或切换数据集”
+  面板，可复制内置 JSONL 示例（`examples/team_tickets.jsonl` 同内容），或导入
+  `.jsonl`/`.json`/`.csv`（最多 2000 条、2 MB，字段限 `id/created_utc/title/body`）；
+  也可用 `--dataset examples/team_tickets.jsonl --local-reviews` 启动。导入文件保存在本机
+  应用数据目录并按内容 SHA-256 绑定 `dataset_id`，复核历史按当前数据集过滤：切换/重选
+  会清空旧结果并只在所属数据集显示原回执，跨数据集旧复核编号返回 409，重复保存或超时
+  重试只落一条记录；SQLite 不保存工单标题、描述或证据正文。数据集只在本机回环且显式
+  启用复核时提供接口（`GET /workbench/datasets`、`POST /workbench/dataset`、
+  `POST /workbench/dataset/select`），导入校验失败保留当前数据集与表单输入并给出具体
+  字段/大小/时间/重复 ID 反馈。公开静态页仍只渲染固定 5 个只读合成示例，不提供自由
+  输入、数据集导入/切换或保存复核，也不会加载本机数据集/历史。可复跑验证与产品负责人
+  `Proxy failure with ERR_PROXY_114` 验收流程见
+  [本机自有工单数据集验证报告](docs/local-dataset-workbench-report.md)。
+  历史保存在当前操作系统账户的本机 SQLite 文件，独立于离线评测。GitHub Pages 由
+  `.github/workflows/pages.yml` 仅发布白名单合成资源到 `dist/pages`，静态复核留在
+  页内且不请求历史。
+  GitHub Pages 不提供自定义响应 CSP 头，因此 Pages 站点不提供
   `frame-ancestors`/`X-Frame-Options`，meta CSP 中也不写会被规范忽略的
   `frame-ancestors`；防嵌入边界与自托管 `TODO(server-header)` 见用户工作台文档。
 

@@ -26,6 +26,7 @@ import math
 import os
 import platform
 import re
+import sqlite3
 import sys
 import threading
 import time
@@ -34,12 +35,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import config, webapp
+from . import config, local_datasets, webapp, workbench_reviews
 from .replay import ReplayCorpus, ReplayRecord
 from .retrieval import TimeAwareBM25Index
 from .retrieval_candidates import CandidateSpec, TimeAwareFusionIndex, build_candidate_index
 
 SERVICE_NAME = "issuelens-query"
+REVIEW_PATH = "/workbench/reviews"
+DATASETS_PATH = "/workbench/datasets"
+DATASET_PATH = "/workbench/dataset"
+DATASET_SELECT_PATH = "/workbench/dataset/select"
+MAX_DATASET_REQUEST_BYTES = 6 * 1024 * 1024
 
 # 公开静态示例包只允许这一份 canonical 合成夹具语料（SHA-256 固定，构建与
 # 前端发布清单都会核验）。真实/自定义语料可以用于本机 live 服务，但必须
@@ -304,14 +310,16 @@ def _index_doc_count(index: object) -> int:
     return max((_index_doc_count(leg) for leg, _weight in legs), default=0)
 
 
-def _make_evidence(record: ReplayRecord) -> dict:
-    """最小证据：候选清洗后的标题（截断）与正文开头片段，不含任何标签字段。"""
+def _make_evidence(record: ReplayRecord, *, created_utc: str, source: str) -> dict:
+    """最小证据：可核对的候选标题、正文片段、创建时间与来源，不含标签字段。"""
     snippet = " ".join(record.body.split())
     if len(snippet) > MAX_EVIDENCE_SNIPPET_CHARS:
         snippet = snippet[: MAX_EVIDENCE_SNIPPET_CHARS - 1] + "…"
     return {
         "title": record.title[:MAX_EVIDENCE_TITLE_CHARS],
         "snippet": snippet,
+        "created_utc": created_utc,
+        "source": source,
     }
 
 
@@ -326,6 +334,7 @@ class RetrievalService:
         k1: Optional[float] = None,
         b: Optional[float] = None,
         retriever: str = DEFAULT_RETRIEVER,
+        dataset_name: Optional[str] = None,
     ) -> None:
         rules = config.RETRIEVAL_RULES
         self._corpus = corpus
@@ -357,18 +366,39 @@ class RetrievalService:
         self._low_confidence_threshold = float(LOW_CONFIDENCE_THRESHOLDS[self._retriever])
         # 默认 fail closed：直接传入内存语料或未知来源时不宣称合成夹具。
         self._data_origin = DATA_ORIGIN_UNKNOWN
+        self._corpus_sha256: Optional[str] = None
+        cleaned_name = "".join(
+            ch for ch in str(dataset_name or "") if ord(ch) >= 32 and ch != "\x7f"
+        ).strip()
+        self._dataset_name = cleaned_name[:80] if cleaned_name else None
         # 语料按 (created_utc, stable id) 排序，iter_timeline 的创建时间单调不减。
         self._times: Tuple[dt.datetime, ...] = tuple(
             created for created, _record in corpus.iter_timeline()
         )
+        # 仅用于候选卡片/SQLite 历史的可核对时间；检索与打分仍只读取 id/title/body。
+        self._created_utc_by_id: Dict[str, str] = {
+            record.id: _format_utc(created) for created, record in corpus.iter_timeline()
+        }
         self._indexed_docs = _index_doc_count(self._index)
 
     @classmethod
     def from_corpus_path(cls, path: Path, **kwargs: Any) -> "RetrievalService":
         actual = Path(path)
         config.reject_private_path(actual)
+        try:
+            corpus_sha256: Optional[str] = _file_sha256(actual)
+        except OSError:
+            corpus_sha256 = None
         service = cls(ReplayCorpus.from_reports_jsonl(actual), **kwargs)
-        service._data_origin = classify_corpus_source(actual)
+        service._data_origin = classify_corpus_source(actual, corpus_sha256)
+        service._corpus_sha256 = corpus_sha256
+        if not service._dataset_name:
+            if service._data_origin == DATA_ORIGIN_SYNTHETIC:
+                service._dataset_name = "合成演示夹具"
+            elif service._data_origin == DATA_ORIGIN_LOCAL_REAL:
+                service._dataset_name = "本地真实语料"
+            else:
+                service._dataset_name = actual.name[:80]
         return service
 
     @property
@@ -379,9 +409,51 @@ class RetrievalService:
     def data_origin(self) -> str:
         return self._data_origin
 
+    @property
+    def dataset_id(self) -> Optional[str]:
+        """当前数据集的稳定身份；只有从文件加载并完成哈希的语料才有。"""
+        return self._corpus_sha256
+
+    def dataset_info(self) -> dict:
+        """当前数据集的可展示摘要；不包含本机文件路径或工单正文。"""
+        return {
+            "dataset_id": self._corpus_sha256,
+            "dataset_name": self._dataset_name
+            or ("合成演示夹具" if self._data_origin == DATA_ORIGIN_SYNTHETIC else "当前数据集"),
+            "data_origin": self._data_origin,
+            "reports": len(self._corpus),
+            "time_min": _format_utc(self._times[0]) if self._times else None,
+            "time_max": _format_utc(self._times[-1]) if self._times else None,
+            "review_binding": "dataset_id" if self._corpus_sha256 else None,
+        }
+
     def source_metadata(self) -> dict:
         """返回 live 数据来源分级，未知/缺失来源 fail closed 为非合成。"""
         return source_metadata(self._data_origin)
+
+    def candidate_title(self, candidate_id: object) -> Optional[str]:
+        """按当前语料解析候选标题，仅用于复核历史展示，不落库、不返回正文。"""
+        if not isinstance(candidate_id, str) or not candidate_id:
+            return None
+        try:
+            record = self._corpus.query(candidate_id)
+        except (KeyError, ValueError):
+            return None
+        return record.title[:MAX_EVIDENCE_TITLE_CHARS]
+
+    def candidate_created_utc(self, candidate_id: object) -> Optional[str]:
+        """按当前语料解析候选创建时间，仅用于复核历史核对，不写入 SQLite。"""
+        if not isinstance(candidate_id, str) or not candidate_id:
+            return None
+        return self._created_utc_by_id.get(candidate_id)
+
+    def _source_label(self) -> str:
+        """候选来源的可展示标签：只使用数据集名称，不返回本机路径。"""
+        if self._dataset_name:
+            return self._dataset_name
+        if self._data_origin == DATA_ORIGIN_SYNTHETIC:
+            return "合成演示夹具"
+        return "当前数据集"
 
     @property
     def retriever(self) -> str:
@@ -442,6 +514,7 @@ class RetrievalService:
             "retrieval_version": self._retrieval_version,
             "retrieval_config": self.retrieval_metadata(),
             **self.source_metadata(),
+            "dataset": self.dataset_info(),
         }
 
     def readiness(self) -> dict:
@@ -458,6 +531,7 @@ class RetrievalService:
             "reports": len(self._corpus),
             "indexed_docs": self._indexed_docs,
             **self.source_metadata(),
+            "dataset": self.dataset_info(),
         }
 
     def _validate(self, query_id: object, top_k: object, include_text: object) -> tuple[str, int, bool]:
@@ -560,7 +634,11 @@ class RetrievalService:
         for rank, hit in enumerate(hits, start=1):
             item: Dict[str, Any] = {"rank": rank, "id": hit.id, "score": round(hit.score, 6)}
             if with_evidence:
-                item["evidence"] = _make_evidence(self._corpus.query(hit.id))
+                item["evidence"] = _make_evidence(
+                    self._corpus.query(hit.id),
+                    created_utc=self._created_utc_by_id[hit.id],
+                    source=self._source_label(),
+                )
             results.append(item)
 
         if not hits:
@@ -594,7 +672,17 @@ class QueryRequestHandler(BaseHTTPRequestHandler):
     @staticmethod
     def _log_route(path: str) -> str:
         """访问日志只记录固定路由模板，避免回放 ID 与未知路径进入日志。"""
-        if path in ("/health", "/ready", "/search", "/query", "/"):
+        if path in (
+            "/health",
+            "/ready",
+            "/search",
+            "/query",
+            "/",
+            REVIEW_PATH,
+            DATASETS_PATH,
+            DATASET_PATH,
+            DATASET_SELECT_PATH,
+        ):
             return path
         if path.startswith("/query/"):
             return "/query/<query_id>"
@@ -709,7 +797,7 @@ class QueryRequestHandler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
-    def _read_json_object(self) -> Optional[dict]:
+    def _read_json_object(self, max_bytes: int = MAX_REQUEST_BYTES) -> Optional[dict]:
         raw_length = self.headers.get("Content-Length")
         try:
             length = int(raw_length) if raw_length is not None else -1
@@ -718,9 +806,9 @@ class QueryRequestHandler(BaseHTTPRequestHandler):
         if length < 0:
             self._error(400, "invalid_request", "缺少合法的 Content-Length")
             return None
-        if length > MAX_REQUEST_BYTES:
+        if length > max_bytes:
             self._discard_request_body()
-            self._error(413, "payload_too_large", f"请求体不能超过 {MAX_REQUEST_BYTES} 字节")
+            self._error(413, "payload_too_large", f"请求体不能超过 {max_bytes} 字节")
             return None
         body = self.rfile.read(length)
         try:
@@ -797,17 +885,207 @@ class QueryRequestHandler(BaseHTTPRequestHandler):
         else:
             include_evidence = False
         try:
-            result = self.service.search(
-                payload["title"],
-                payload.get("body", ""),
-                cutoff=payload.get("cutoff"),
-                top_k=top_k,
-                include_evidence=include_evidence,
-            )
+            # 数据集切换与检索/登记互斥：避免旧数据集的结果被登记到新数据集的复核历史中。
+            with self.server.dataset_lock:  # type: ignore[attr-defined]
+                result = self.service.search(
+                    payload["title"],
+                    payload.get("body", ""),
+                    cutoff=payload.get("cutoff"),
+                    top_k=top_k,
+                    include_evidence=include_evidence,
+                )
+                history = self._review_history()
+                if history is not None and include_evidence and result["status"] == "ok":
+                    result["review_id"] = history.register_search(result)
         except ValueError as exc:
             self._error(400, "invalid_request", str(exc))
         else:
             self._send_json(200, result)
+
+    def _local_request_allowed(self) -> bool:
+        """本机工作台写操作/数据集管理：仅回环 Host 且同源 Origin（或无 Origin）。"""
+        if getattr(self.server, "review_history", None) is None:
+            return False
+        port = self.server.server_address[1]
+        hosts = {"localhost", "127.0.0.1"}
+        authorities = {f"{host}:{port}" for host in hosts}
+        if port == 80:
+            authorities |= hosts
+        host = self.headers.get("Host", "")
+        return host in authorities and self.headers.get("Origin") in (None, f"http://{host}")
+
+    def _review_history(self) -> Optional[workbench_reviews.ReviewHistory]:
+        history = self.server.review_history  # type: ignore[attr-defined]
+        if history is None or not self._local_request_allowed():
+            return None
+        return history
+
+    def _build_local_service(self, path: Path, dataset_name: str) -> RetrievalService:
+        options = dict(self.server.service_options)  # type: ignore[attr-defined]
+        options["dataset_name"] = dataset_name
+        return RetrievalService.from_corpus_path(path, **options)
+
+    def _activate_local_service(self, new_service: RetrievalService) -> workbench_reviews.ReviewHistory:
+        review_path = getattr(self.server, "review_path", None)
+        dataset_id = new_service.dataset_id
+        if review_path is None or not dataset_id:
+            raise ValueError("本机数据集缺少复核绑定信息。")
+        info = new_service.dataset_info()
+        new_history = workbench_reviews.ReviewHistory(
+            review_path,
+            dataset_id,
+            dataset_name=info["dataset_name"],
+            data_origin=new_service.data_origin,
+        )
+        with self.server.dataset_lock:  # type: ignore[attr-defined]
+            self.server.query_service = new_service  # type: ignore[attr-defined]
+            self.server.review_history = new_history  # type: ignore[attr-defined]
+        return new_history
+
+    def _handle_datasets_list(self, query: str = "") -> None:
+        if not self._local_request_allowed():
+            self._error(404, "not_found", "此来源未启用本机数据集管理。")
+            return
+        if query:
+            self._error(400, "invalid_request", "本机数据集列表不接受查询参数。")
+            return
+        saved = local_datasets.list_datasets(self.server.datasets_dir)  # type: ignore[attr-defined]
+        initial = getattr(self.server, "initial_dataset_info", None)
+        self._send_json(
+            200,
+            {
+                "current": self.service.dataset_info(),
+                "initial": initial,
+                "saved": saved,
+            },
+        )
+
+    def _handle_dataset_import(self) -> None:
+        if not self._local_request_allowed():
+            self._discard_request_body()
+            self._error(404, "not_found", "此来源未启用本机数据集导入。")
+            return
+        if self.headers.get_content_type() != "application/json":
+            self._discard_request_body()
+            self._error(415, "invalid_request", "数据集导入需要 JSON 请求体。")
+            return
+        payload = self._read_json_object(MAX_DATASET_REQUEST_BYTES)
+        if payload is None:
+            return
+        if set(payload) != {"filename", "content"}:
+            self._error(400, "invalid_dataset", "导入请求需要 filename 和 content 两个字段。")
+            return
+        try:
+            parsed = local_datasets.parse_dataset(payload.get("content"), payload.get("filename"))
+            tickets, meta = local_datasets.store_dataset(parsed, self.server.datasets_dir)  # type: ignore[attr-defined]
+            new_service = self._build_local_service(tickets, meta["dataset_name"])
+            self._activate_local_service(new_service)
+        except local_datasets.DatasetImportError as exc:
+            self._error(400, "invalid_dataset", str(exc))
+            return
+        except local_datasets.DatasetStoreError as exc:
+            self._error(503, "dataset_unavailable", str(exc))
+            return
+        except (OSError, ValueError, sqlite3.Error):
+            self._error(503, "dataset_unavailable", "本机数据集暂不可用，请稍后重试。")
+            return
+        self._send_json(201, {"dataset": new_service.dataset_info(), "local_reviews": True})
+
+    def _handle_dataset_select(self) -> None:
+        if not self._local_request_allowed():
+            self._discard_request_body()
+            self._error(404, "not_found", "此来源未启用本机数据集切换。")
+            return
+        if self.headers.get_content_type() != "application/json":
+            self._discard_request_body()
+            self._error(415, "invalid_request", "数据集切换需要 JSON 请求体。")
+            return
+        payload = self._read_json_object()
+        if payload is None:
+            return
+        if set(payload) != {"dataset_id"}:
+            self._error(400, "invalid_dataset", "切换请求需要 dataset_id 字段。")
+            return
+        dataset_id = payload.get("dataset_id")
+        if not isinstance(dataset_id, str) or not re.fullmatch(r"[0-9a-f]{64}", dataset_id):
+            self._error(400, "invalid_dataset", "数据集 ID 格式非法。")
+            return
+        try:
+            with self.server.dataset_lock:  # type: ignore[attr-defined]
+                current_id = self.service.dataset_id
+            if current_id == dataset_id:
+                self._send_json(200, {"dataset": self.service.dataset_info(), "local_reviews": True})
+                return
+            initial = getattr(self.server, "initial_dataset", None)
+            if initial and initial.get("dataset_id") == dataset_id:
+                path = initial.get("path")
+                name = initial.get("dataset_name") or "初始数据集"
+                if path is None:
+                    raise local_datasets.DatasetImportError("初始数据集没有可重新载入的本机文件。")
+            else:
+                path, meta = local_datasets.load_dataset(dataset_id, self.server.datasets_dir)  # type: ignore[attr-defined]
+                name = meta["dataset_name"]
+            new_service = self._build_local_service(Path(path), name)
+            self._activate_local_service(new_service)
+        except local_datasets.DatasetImportError as exc:
+            status, code = (404, "dataset_not_found") if "未找到" in str(exc) else (400, "invalid_dataset")
+            self._error(status, code, str(exc))
+            return
+        except local_datasets.DatasetStoreError as exc:
+            self._error(503, "dataset_unavailable", str(exc))
+            return
+        except (OSError, ValueError, sqlite3.Error):
+            self._error(503, "dataset_unavailable", "本机数据集暂不可用，请稍后重试。")
+            return
+        self._send_json(200, {"dataset": new_service.dataset_info(), "local_reviews": True})
+
+    def _handle_reviews(self, query: str = "") -> None:
+        with self.server.dataset_lock:  # type: ignore[attr-defined]
+            history = self._review_history()
+            service = self.service
+        if history is None:
+            self._discard_request_body()
+            self._error(404, "not_found", "此来源未启用本机复核历史。")
+            return
+        if query:
+            self._error(400, "invalid_request", "本机复核不接受查询参数。")
+            return
+        try:
+            if self.command == "GET":
+                reviews = history.recent()
+                for review in reviews:
+                    decisions = review.get("decisions")
+                    if not isinstance(decisions, list):
+                        continue
+                    for decision in decisions:
+                        if not isinstance(decision, dict):
+                            continue
+                        title = service.candidate_title(decision.get("candidate_id"))
+                        if title is not None:
+                            decision["candidate_title"] = title
+                        created_utc = service.candidate_created_utc(decision.get("candidate_id"))
+                        if created_utc is not None:
+                            decision["candidate_created_utc"] = created_utc
+                self._send_json(200, {"reviews": reviews})
+                return
+            if self.headers.get_content_type() != "application/json":
+                self._discard_request_body()
+                self._error(415, "invalid_request", "复核提交需要 JSON 请求体。")
+                return
+            payload = self._read_json_object()
+            if payload is None:
+                return
+            record, created = history.save(payload)
+        except workbench_reviews.ReviewRequestError as exc:
+            self._error(400, "invalid_request", str(exc))
+        except workbench_reviews.ReviewExpired:
+            self._error(409, "review_expired", "本轮候选已失效，请重新查找。")
+        except workbench_reviews.ReviewConflict:
+            self._error(409, "review_conflict", "本轮已有不同的判定，请查看历史。")
+        except (sqlite3.Error, OSError, json.JSONDecodeError):
+            self._error(503, "review_unavailable", "本机复核历史暂不可用，请检查应用数据目录。")
+        else:
+            self._send_json(201 if created else 200, {"review": record})
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlsplit(self.path)
@@ -818,14 +1096,28 @@ class QueryRequestHandler(BaseHTTPRequestHandler):
             if parsed.query:
                 self._error(400, "invalid_request", "GET /health 不接受查询参数")
                 return
-            self._send_json(200, self.service.health())
+            payload = self.service.health()
+            if self._review_history() is not None:
+                payload["local_reviews"] = True
+            self._send_json(200, payload)
             return
         if path == "/ready":
             if parsed.query:
                 self._error(400, "invalid_request", "GET /ready 不接受查询参数")
                 return
             payload = self.service.readiness()
+            if self._review_history() is not None:
+                payload["local_reviews"] = True
             self._send_json(200 if payload["ready"] else 503, payload)
+            return
+        if path == REVIEW_PATH:
+            self._handle_reviews(parsed.query)
+            return
+        if path == DATASETS_PATH:
+            self._handle_datasets_list(parsed.query)
+            return
+        if path in (DATASET_PATH, DATASET_SELECT_PATH):
+            self._error(405, "method_not_allowed", "只支持 POST 导入或切换本机数据集", {"Allow": "POST"})
             return
         if path == "/search":
             self._error(405, "method_not_allowed", "只支持 POST /search", {"Allow": "POST"})
@@ -884,6 +1176,15 @@ class QueryRequestHandler(BaseHTTPRequestHandler):
                 return
             self._handle_search(payload)
             return
+        if path == REVIEW_PATH:
+            self._handle_reviews()
+            return
+        if path == DATASET_PATH:
+            self._handle_dataset_import()
+            return
+        if path == DATASET_SELECT_PATH:
+            self._handle_dataset_select()
+            return
         if path == "/query":
             payload = self._read_json_object()
             if payload is None:
@@ -932,24 +1233,87 @@ def create_server(
     b: Optional[float] = None,
     access_log: Optional[Callable[[dict], None]] = None,
     static_root: Optional[Path] = None,
+    review_path: Optional[Path] = None,
+    dataset_name: Optional[str] = None,
+    local_datasets_dir: Optional[Path] = None,
 ) -> ThreadingHTTPServer:
     """创建检索 HTTP 服务；``port=0`` 时由系统选择空闲端口。
 
     默认只绑定 ``127.0.0.1``。服务无鉴权、无 TLS，不应暴露到公网或不可信网络。
     ``access_log`` 若提供，仅接收方法/路径/状态码，不接收请求正文或标签。
+    ``review_path`` 启用本机复核历史与数据集导入时，仍只允许回环地址；公开静态
+    发布包不受影响，始终只包含 canonical 合成示例。
     """
+    initial_path: Optional[Path] = None
     if service is None:
         if corpus is None:
-            path = Path(corpus_path) if corpus_path is not None else default_corpus_path()
+            initial_path = Path(corpus_path) if corpus_path is not None else default_corpus_path()
             service = RetrievalService.from_corpus_path(
-                path, top_k=top_k, retriever=retriever, k1=k1, b=b
+                initial_path,
+                top_k=top_k,
+                retriever=retriever,
+                k1=k1,
+                b=b,
+                dataset_name=dataset_name,
             )
         else:
-            service = RetrievalService(corpus, top_k=top_k, retriever=retriever, k1=k1, b=b)
+            service = RetrievalService(
+                corpus,
+                top_k=top_k,
+                retriever=retriever,
+                k1=k1,
+                b=b,
+                dataset_name=dataset_name,
+            )
+    review_history = None
+    resolved_review_path: Optional[Path] = None
+    resolved_datasets_dir: Optional[Path] = None
+    initial_dataset: Optional[dict] = None
+    initial_dataset_info: Optional[dict] = None
+    if review_path is not None:
+        if host != "127.0.0.1":
+            raise ValueError("本机复核历史仅支持 127.0.0.1。")
+        if service.dataset_id is None or service.data_origin not in (
+            DATA_ORIGIN_SYNTHETIC,
+            DATA_ORIGIN_CUSTOM,
+            DATA_ORIGIN_LOCAL_REAL,
+        ):
+            raise ValueError("本机复核历史需要可识别的数据集（合成夹具或本机工单文件）。")
+        resolved_review_path = Path(review_path).absolute()
+        resolved_datasets_dir = (
+            Path(local_datasets_dir).absolute()
+            if local_datasets_dir is not None
+            else resolved_review_path.parent / "datasets"
+        )
+        initial_dataset_info = service.dataset_info()
+        if initial_path is not None:
+            initial_dataset = {
+                "path": initial_path,
+                "dataset_name": initial_dataset_info["dataset_name"],
+                "dataset_id": initial_dataset_info["dataset_id"],
+            }
+        review_history = workbench_reviews.ReviewHistory(
+            resolved_review_path,
+            service.dataset_id,
+            dataset_name=initial_dataset_info["dataset_name"],
+            data_origin=service.data_origin,
+        )
     server = ThreadingHTTPServer((host, int(port)), QueryRequestHandler)
     server.daemon_threads = True
     server.query_service = service  # type: ignore[attr-defined]
     server.access_log = access_log  # type: ignore[attr-defined]
+    server.review_history = review_history  # type: ignore[attr-defined]
+    server.review_path = resolved_review_path  # type: ignore[attr-defined]
+    server.datasets_dir = resolved_datasets_dir  # type: ignore[attr-defined]
+    server.initial_dataset = initial_dataset  # type: ignore[attr-defined]
+    server.initial_dataset_info = initial_dataset_info  # type: ignore[attr-defined]
+    server.dataset_lock = threading.Lock()  # type: ignore[attr-defined]
+    server.service_options = {  # type: ignore[attr-defined]
+        "top_k": service._default_top_k,
+        "retriever": "bm25" if service.retriever == "bm25" else "stage2",
+        "k1": service._bm25_k1,
+        "b": service._bm25_b,
+    }
     server.static_root = Path(static_root) if static_root is not None else webapp.web_root()  # type: ignore[attr-defined]
     return server
 

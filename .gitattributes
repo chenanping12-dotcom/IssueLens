@@ -1,0 +1,4 @@
+# The demo manifest and canonical fixture identity are hashes of file bytes.
+/benchmarks/** text eol=lf
+/issuelens/resources/benchmarks/** text eol=lf
+/issuelens/resources/web/** text eol=lf
