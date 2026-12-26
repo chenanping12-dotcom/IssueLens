@@ -1730,7 +1730,7 @@ class LocalDatasetWorkflowTest(unittest.TestCase):
             dataset_file = tmp_path / "team_upload.jsonl"
             dataset_file.write_text(self.CONTENT, encoding="utf-8")
             env = os.environ.copy()
-            env["LOCALAPPDATA"] = str(tmp_path / "appdata")
+            env["ISSUELENS_APP_DATA_DIR"] = str(tmp_path / "appdata" / "IssueLens")
             env["PYTHONUTF8"] = "1"
             proc = subprocess.Popen(
                 [

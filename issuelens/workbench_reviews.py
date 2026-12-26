@@ -13,6 +13,8 @@ from collections import OrderedDict
 from contextlib import closing
 from pathlib import Path
 
+from .app_paths import app_data_dir
+
 SCHEMA = "issuelens-workbench-review/v1"
 MAX_PENDING_SEARCHES = 256
 RECENT_LIMIT = 25
@@ -20,9 +22,7 @@ _REVIEW_ID = re.compile(r"[0-9a-f]{32}")
 
 
 def default_path() -> Path:
-    app_data = os.environ.get("LOCALAPPDATA") if os.name == "nt" else None
-    directory = Path(app_data) / "IssueLens" if app_data else Path.home() / ".issuelens"
-    return directory / "workbench-reviews.sqlite3"
+    return app_data_dir() / "workbench-reviews.sqlite3"
 
 
 class ReviewRequestError(ValueError):

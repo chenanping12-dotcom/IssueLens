@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from . import config
+from .app_paths import app_data_dir
 from .pipeline import TimeParseError, format_utc, id_sort_key, normalize_id, parse_time
 
 ALLOWED_KEYS = ("id", "created_utc", "title", "body")
@@ -42,12 +43,7 @@ class DatasetStoreError(OSError):
 
 def default_dir() -> Path:
     """与复核 SQLite 相同根目录下的 datasets/。"""
-    if os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA")
-        root = Path(base) / "IssueLens" if base else Path.home() / ".issuelens"
-    else:
-        root = Path.home() / ".issuelens"
-    return root / "datasets"
+    return app_data_dir() / "datasets"
 
 
 def sanitize_name(filename: object) -> str:
